@@ -1,0 +1,34 @@
+# TableTurn Decision Log
+
+This file records every client answer or agreement that changes the build, with its date.
+Client contact: Aditi Joshi (Operations Lead). Team contact: Karthika Devi S.
+Point numbers follow the numbered list the team sent on 14 December 2026.
+
+Status:
+- Confirmed: the client has decided.
+- Accepted assumption: the client accepted it for now and may change it after reading this log.
+
+## Decisions
+
+| No. | Date | Point | Decision | Status | Source |
+|-----|------|-------|----------|--------|--------|
+| D1 | 14 Dec 2026 | 1. Table-QR payment | Pay first. A table-QR drink reaches the bar only after payment is recorded at the counter or by a server. | Confirmed | Aditi Joshi, 14 Dec |
+| D2 | 14 Dec 2026 | 2. Food and drink in one order | The guest's name is called when the drink is ready. Food is brought to the table or called separately by the kitchen. | Confirmed | Aditi Joshi, 14 Dec |
+| D3 | 14 Dec 2026 | 3. GST in the item file | Prices marked "+GST" exclude GST. Plain numbers at Koregaon Park exclude GST. Plain numbers ending in odd amounts (for example, 231) include GST: divide by 1.05 and round to the nearest rupee. Neha will check the load report. | Confirmed (one point being clarified, see below) | Aditi Joshi, 14 Dec |
+| D4 | 14 Dec 2026 | 4. Blank cafe prices | A blank price means the item is not sold at that cafe. It is marked unavailable there. | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
+| D5 | 14 Dec 2026 | 5. Seasonal items | Only Gingerbread Latte and Pumpkin Spice Latte are on sale, until 15 January 2027. Strawberry Frappe, Diwali Kaju Latte, Monsoon Masala Mocha and Mango Cold Brew are off. | Confirmed | Aditi Joshi, 14 Dec |
+| D6 | 14 Dec 2026 | 6. Choices by cafe | A choice can be switched off at one cafe, for example no almond milk or oat milk at Aundh on Mondays. | Confirmed | Aditi Joshi, 14 Dec |
+| D7 | 14 Dec 2026 | 7. Duplicate codes and sizes | Items are kept separate by normalised name. Regular and Large are grouped as sizes of one item (83 rows become 62 items). Old codes are kept for reference. | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
+| D8 | 14 Dec 2026 | 8. Happy hour | 20% off on drinks flagged in the item file, for both sizes, Monday to Friday, 4.00 to 6.59 pm, not at Koregaon Park. Cortado's "50%" is changed to 20%. | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
+| D9 | 14 Dec 2026 | 9. Choice prices | Each of the 11 choices with several prices gets one standard price, the most common in the sheet (for example, oat milk Rs 60, almond milk Rs 70, extra shot Rs 60). | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
+| D10 | 14 Dec 2026 | 10. Allergens and bakery | Obvious dairy-tag mistakes are fixed, pending Sameer's review. Bakery Display items go to the kitchen screen. A free "Warm" choice is added for bakery items. | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
+| D11 | 14 Dec 2026 | 11. Same names and cafe details | Guests with the same name are told apart by order number and drink, for example "Rahul #12 - Oat Latte". Placeholder address, GSTIN and FSSAI fields are used for the other 4 cafes until the client shares them. | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
+| D12 | 14 Dec 2026 | Point of contact | Karthika Devi S is the team's single point of contact. All answers stay on one thread. | Confirmed | Aditi Joshi, 14 Dec |
+| D13 | 14 Dec 2026 | Design approval | The design document is not sent for approval until all answers are in. | Confirmed | Aditi Joshi, 14 Dec |
+
+## Waiting for the client
+
+- D3: Cortado at Koregaon Park is 231, a plain KP price with an odd amount. Does it include GST?
+- D6: Is "no almond or oat milk at Aundh on Mondays" a weekly rule the system should apply by itself, or does the manager switch it off each Monday?
+- D10: Sameer's review of the allergen list before the menu is loaded.
+- D11: Address, GSTIN and FSSAI details for Baner, Kothrud, Viman Nagar and Aundh.
