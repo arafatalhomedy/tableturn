@@ -14,7 +14,7 @@ Status:
 |-----|------|-------|----------|--------|--------|
 | D1 | 14 Dec 2026 | 1. Table-QR payment | Pay first. A table-QR drink reaches the bar only after payment is recorded at the counter or by a server. | Confirmed | Aditi Joshi, 14 Dec |
 | D2 | 14 Dec 2026 | 2. Food and drink in one order | The guest's name is called when the drink is ready. Food is brought to the table or called separately by the kitchen. | Confirmed | Aditi Joshi, 14 Dec |
-| D3 | 14 Dec 2026 | 3. GST in the item file | Prices marked "+GST" exclude GST. Plain numbers at Koregaon Park exclude GST. Plain numbers ending in odd amounts (for example, 231) include GST: divide by 1.05 and round to the nearest rupee. Neha will check the load report. | Confirmed (one point being clarified, see below) | Aditi Joshi, 14 Dec |
+| D3 | 14 Dec 2026 | 3. GST in the item file | Prices marked "+GST" exclude GST. Plain numbers at Koregaon Park exclude GST. Plain numbers ending in odd amounts (for example, 231) include GST: divide by 1.05 and round to the nearest rupee. Neha will check the load report. | Confirmed (clarified in D14) | Aditi Joshi, 14 Dec |
 | D4 | 14 Dec 2026 | 4. Blank cafe prices | A blank price means the item is not sold at that cafe. It is marked unavailable there. | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
 | D5 | 14 Dec 2026 | 5. Seasonal items | Only Gingerbread Latte and Pumpkin Spice Latte are on sale, until 15 January 2027. Strawberry Frappe, Diwali Kaju Latte, Monsoon Masala Mocha and Mango Cold Brew are off. | Confirmed | Aditi Joshi, 14 Dec |
 | D6 | 14 Dec 2026 | 6. Choices by cafe | A choice can be switched off at one cafe, for example no almond milk or oat milk at Aundh on Mondays. | Confirmed | Aditi Joshi, 14 Dec |
@@ -25,10 +25,16 @@ Status:
 | D11 | 14 Dec 2026 | 11. Same names and cafe details | Guests with the same name are told apart by order number and drink, for example "Rahul #12 - Oat Latte". Placeholder address, GSTIN and FSSAI fields are used for the other 4 cafes until the client shares them. | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
 | D12 | 14 Dec 2026 | Point of contact | Karthika Devi S is the team's single point of contact. All answers stay on one thread. | Confirmed | Aditi Joshi, 14 Dec |
 | D13 | 14 Dec 2026 | Design approval | The design document is not sent for approval until all answers are in. | Confirmed | Aditi Joshi, 14 Dec |
+| D14 | 15 Dec 2026 | 3. GST (clarifies D3) | Cortado at Koregaon Park (231) includes GST. A plain price ending in an odd amount includes GST at every cafe, including Koregaon Park: divide by 1.05 and round to the nearest rupee (231 becomes 220). | Confirmed | Aditi Joshi, 15 Dec |
+| D15 | 15 Dec 2026 | 6. Choices by cafe (clarifies D6) | The Aundh rule is a weekly rule. The system switches off almond milk and oat milk at Aundh automatically every Monday. No manager action is needed. | Confirmed | Aditi Joshi, 15 Dec |
+| D16 | 15 Dec 2026 | Design approval (updates D13) | The design document is not sent for approval until D10 (Sameer's allergen review) and D11 (cafe details) are closed. | Confirmed | Aditi Joshi, 15 Dec |
 
 ## Waiting for the client
 
-- D3: Cortado at Koregaon Park is 231, a plain KP price with an odd amount. Does it include GST?
-- D6: Is "no almond or oat milk at Aundh on Mondays" a weekly rule the system should apply by itself, or does the manager switch it off each Monday?
 - D10: Sameer's review of the allergen list before the menu is loaded.
 - D11: Address, GSTIN and FSSAI details for Baner, Kothrud, Viman Nagar and Aundh.
+
+## How to update this log
+
+- When the client answers something, add a new row with the date.
+- Never delete a row. If a decision changes, add a new row that says which row it replaces (for example, "Replaces D4").
