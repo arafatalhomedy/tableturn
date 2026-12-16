@@ -26,8 +26,7 @@ Status:
 | D13 | 14 Dec 2026 | Design approval | The design document is not sent for approval until all answers are in. | Confirmed | Aditi Joshi, 14 Dec |
 | D14 | 15 Dec 2026 | 3. GST (clarifies D3) | Cortado at Koregaon Park (231) includes GST. A plain price ending in an odd amount includes GST at every cafe, including Koregaon Park: divide by 1.05 and round to the nearest rupee (231 becomes 220). | Confirmed | Aditi Joshi, 15 Dec |
 | D15 | 15 Dec 2026 | 6. Choices by cafe (clarifies D6) | The Aundh rule is a weekly rule. The system switches off almond milk and oat milk at Aundh automatically every Monday. No manager action is needed. | Confirmed | Aditi Joshi, 15 Dec |
-| D16 | 15 Dec 2026 | Design approval (updates D13) | The design document is not sent for approval until D10 (Sameer's allergen review) and D11 (cafe details) are closed. | Confirmed | Aditi Joshi, 15 Dec |
-
+| D16 | 15 Dec 2026 | Design approval (updates D13) |
 
 
 ## How to update this log
