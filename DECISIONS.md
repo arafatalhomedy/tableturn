@@ -28,10 +28,7 @@ Status:
 | D15 | 15 Dec 2026 | 6. Choices by cafe (clarifies D6) | The Aundh rule is a weekly rule. The system switches off almond milk and oat milk at Aundh automatically every Monday. No manager action is needed. | Confirmed | Aditi Joshi, 15 Dec |
 | D16 | 15 Dec 2026 | Design approval (updates D13) | The design document is not sent for approval until D10 (Sameer's allergen review) and D11 (cafe details) are closed. | Confirmed | Aditi Joshi, 15 Dec |
 
-## Waiting for the client
 
-- D10: Sameer's review of the allergen list before the menu is loaded.
-- D11: Address, GSTIN and FSSAI details for Baner, Kothrud, Viman Nagar and Aundh.
 
 ## How to update this log
 
