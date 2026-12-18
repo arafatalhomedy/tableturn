@@ -1,0 +1,17 @@
+Hello Kunal,
+
+Thank you for the updated design document and decision log links. I could not open the full documents, so this approval is based on your summary.
+
+Written approval, Design Document for TableTurn Release 1.0:
+
+1. Choice groups are defined once in ModifierGroup and attached to many items through ItemModifierGroup. This meets the requirement.
+2. Each cafe can switch off single choices within a shared group through OutletModifierAvailability, including Aundh's Monday rule for oat and almond milk.
+3. Table-QR is pay first: no bar or kitchen ticket until payment is recorded.
+4. Drink-first call-out, with food brought to the table or called separately by the kitchen.
+5. Seasonal items: only Gingerbread Latte and Pumpkin Spice Latte are on, until 15 January.
+6. GST rule in the item import as I gave it: "+GST" rows and plain KP numbers exclude GST; odd amounts such as 231 are divided by 1.05 and rounded to the nearest rupee.
+
+Please record this approval and each assumption in DECISIONS.md. You may start building the first slice.
+
+Regards,
+Aditi
