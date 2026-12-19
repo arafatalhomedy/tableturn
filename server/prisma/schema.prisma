@@ -38,6 +38,7 @@ model Company {
   users         User[]
   menuItems     MenuItem[]
   itemSizes     ItemSize[]
+  outletItemPrices OutletItemPrice[]
 }
 
 model Outlet {
@@ -56,6 +57,7 @@ model Outlet {
   deactivatedAt          DateTime?
   stations               Station[]
   users                  User[]
+  itemPrices OutletItemPrice[]
 
   @@unique([companyId, code])
   @@index([companyId])
@@ -124,7 +126,26 @@ model ItemSize {
   name          SizeName
   isActive      Boolean   @default(true)
   deactivatedAt DateTime?
+  prices     OutletItemPrice[]
 
   @@unique([itemId, name])
+  @@index([companyId])
+}
+model OutletItemPrice {
+  id            String    @id @default(cuid())
+  companyId     String
+  company       Company   @relation(fields: [companyId], references: [id])
+  outletId      String
+  outlet        Outlet    @relation(fields: [outletId], references: [id], onDelete: Restrict)
+  sizeId        String
+  size          ItemSize  @relation(fields: [sizeId], references: [id], onDelete: Restrict)
+  pricePaise    Int
+  isAvailable   Boolean   @default(true)
+  isSoldOut     Boolean   @default(false)
+  stockLimit    Int?
+  isActive      Boolean   @default(true)
+  deactivatedAt DateTime?
+
+  @@unique([outletId, sizeId])
   @@index([companyId])
 }
