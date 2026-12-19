@@ -41,6 +41,9 @@ model Outlet {
   address        String?
   gstin          String?
   fssaiLicenseNo String?
+  tableQrEnabled          Boolean @default(false)
+  qrPayBeforeBar          Boolean @default(true)
+  callPickupOnDrinksOnly  Boolean @default(false)
   isActive       Boolean   @default(true)
   stations       Station[]
   users          User[]
