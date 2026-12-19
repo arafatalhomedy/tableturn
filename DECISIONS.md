@@ -7,6 +7,7 @@ Point numbers follow the numbered list the team sent on 14 December 2026.
 Status:
 - Confirmed: the client has decided.
 - Accepted assumption: the client accepted it for now and may change it after reading this log.
+- Team decision: the team chose it because the design document does not name it. Pending team confirmation where stated.
 
 ## Decisions
 
@@ -26,8 +27,10 @@ Status:
 | D14 | 15 Dec 2026 | 3. GST (clarifies D3) | Cortado at Koregaon Park (231) includes GST. A plain price ending in an odd amount includes GST at every cafe, including Koregaon Park: divide by 1.05 and round to the nearest rupee (231 becomes 220). | Confirmed | Aditi Joshi, 15 Dec |
 | D15 | 15 Dec 2026 | 6. Choices by cafe (clarifies D6) | The Aundh rule is a weekly rule. The system switches off almond milk and oat milk at Aundh automatically every Monday. No manager action is needed. | Confirmed | Aditi Joshi, 15 Dec |
 | D16 | 15 Dec 2026 | Design approval (updates D13) | | | |
-| D17 | 19 Dec 2026 | Cross-company test endpoint | Use GET /api/v1/outlets/{id}/menu from the design document, Section 6.1. Cross-company IDs return 404. | Confirmed (per design document) | Design document Section 6.1; Aditi Joshi, 19 Dec |
+| D17 | 19 Dec 2026 | Cross-company test endpoint | Use GET /api/v1/outlets/{id}/menu from the design document, Section 6.1. Cross-company IDs return 404. | Confirmed (per design document) | Design document Section 6.1; Team, per Aditi Joshi's reply, 19 Dec |
 | D18 | 19 Dec 2026 | JWT, password hashing and test libraries | Not named in the design document. Chosen: jsonwebtoken (JWT), bcrypt cost 12 (hashing), Vitest (tests). | Accepted assumption (pending team confirmation) | Design document Sections 2.2, 6.1, 11; Team, 19 Dec |
+| D20 | 19 Dec 2026 | Status code for a role that is not allowed | 403 Forbidden is returned when a logged-in user's role does not permit the action. The design document does not name a code. | Team decision (pending team confirmation) | Team, 19 Dec |
+| D21 | 19 Dec 2026 | Health check routes | `/health` (task card, Render) checks that the server is running. `/api/v1/health` (design Section 6.1) also checks the database, and later Redis. Both stay. | Team decision (pending team confirmation) | Design document Section 6.1; task card; Team, 19 Dec |
 
 ## How to update this log
 
