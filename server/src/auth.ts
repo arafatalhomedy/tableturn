@@ -3,7 +3,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { prisma } from "./db.js";
-
+import { config } from "./config.js";
 const LoginBody = z.object({
   email: z.string().email(),
   password: z.string().min(1),
@@ -43,7 +43,7 @@ export async function login(req: Request, res: Response) {
     tokenVersion: user.tokenVersion,
   };
 
-  const token = jwt.sign(claims, process.env.JWT_SECRET!, { expiresIn: "8h" });
+  const token = jwt.sign(claims, config.jwtSecret, { expiresIn: "8h" });
   return res.json({ token });
 }
 
@@ -57,7 +57,7 @@ export async function requireAuth(
 
   let claims: AuthClaims;
   try {
-    claims = jwt.verify(token, process.env.JWT_SECRET!) as AuthClaims;
+    claims = jwt.verify(token, config.jwtSecret) as AuthClaims;
   } catch {
     return res.status(401).json({ error: "Not logged in" });
   }
