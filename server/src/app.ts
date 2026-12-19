@@ -1,6 +1,7 @@
 import express from "express";
 import { login, requireAuth, type AuthClaims } from "./auth.js";
 import { prisma } from "./db.js";
+import { requireRole } from "./rbac.js";
 
 export const app = express();
 app.use(express.json());
@@ -26,3 +27,13 @@ app.get("/api/v1/outlets/:id/menu", requireAuth, async (req, res) => {
   // Menu items are added in a later step
   return res.json({ outletId: outlet.id, items: [] });
 });
+
+app.get(
+  "/api/v1/reports/day",
+  requireAuth,
+  requireRole("ADMIN", "CAFE_MANAGER", "VIEWER"),
+  (_req, res) => {
+    // Real totals come after orders are built
+    res.json({ report: "placeholder" });
+  },
+);
