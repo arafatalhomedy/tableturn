@@ -10,6 +10,15 @@ app.get("/health", (_req, res) => {
   res.status(200).json({ status: "ok" });
 });
 
+app.get("/api/v1/health", async (_req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    return res.status(200).json({ status: "ok", database: "ok" });
+  } catch {
+    return res.status(503).json({ status: "error", database: "down" });
+  }
+});
+
 app.post("/api/v1/auth/login", login);
 
 app.get("/api/v1/outlets/:id/menu", requireAuth, async (req, res) => {
