@@ -31,6 +31,7 @@ Status:
 | D18 | 19 Dec 2026 | JWT, password hashing and test libraries | Not named in the design document. Chosen: jsonwebtoken (JWT), bcrypt cost 12 (hashing), Vitest (tests). | Accepted assumption (pending team confirmation) | Design document Sections 2.2, 6.1, 11; Team, 19 Dec |
 | D20 | 19 Dec 2026 | Status code for a role that is not allowed | 403 Forbidden is returned when a logged-in user's role does not permit the action. The design document does not name a code. | Team decision (pending team confirmation) | Team, 19 Dec |
 | D21 | 19 Dec 2026 | Health check routes | `/health` (task card, Render) checks that the server is running. `/api/v1/health` (design Section 6.1) also checks the database, and later Redis. Both stay. | Team decision (pending team confirmation) | Design document Section 6.1; task card; Team, 19 Dec |
+| D22 | 19 Dec 2026 | Login attempt limit | Not named in the design document. Chosen: 5 failed tries per email within 15 minutes, then the email is refused for 15 minutes. Stored in memory until Redis is added. | Team decision (pending team confirmation) | Skill rule 6.11; Team, 19 Dec |
 
 ## How to update this log
 
