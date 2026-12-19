@@ -31,6 +31,7 @@ model Company {
   outlets  Outlet[]
   stations Station[]
   users    User[]
+  menuItems MenuItem[]
 }
 
 model Outlet {
@@ -82,5 +83,24 @@ model User {
   tokenVersion  Int       @default(1)
   isActive      Boolean   @default(true)
   deactivatedAt DateTime?
+  @@index([companyId])
+}
+model MenuItem {
+  id            String      @id @default(cuid())
+  companyId     String
+  company       Company     @relation(fields: [companyId], references: [id])
+  canonicalKey  String      // Normalised base slug for idempotent imports
+  itemCode      String?     // Legacy CafeTill code (non-unique: 7 duplicates exist)
+  name          String
+  category      String
+  stationType   StationType
+  allergens     String[]    // ["DAIRY", "NUTS", "GLUTEN", "EGG"]
+  isHappyHour   Boolean     @default(false)
+  seasonalFrom  DateTime?
+  seasonalTo    DateTime?
+  isActive      Boolean     @default(true)
+  deactivatedAt DateTime?
+
+  @@unique([companyId, canonicalKey])
   @@index([companyId])
 }
