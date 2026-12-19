@@ -49,6 +49,7 @@ model Outlet {
   users          User[]
 
   @@unique([companyId, code])
+  @@index([companyId])
 }
 
 model Station {
@@ -61,6 +62,7 @@ model Station {
   type      StationType
   isActive  Boolean     @default(true)
   users     User[]
+  @@index([companyId])
 }
 
 model User {
@@ -78,4 +80,5 @@ model User {
   tokenVersion  Int       @default(1)
   isActive      Boolean   @default(true)
   deactivatedAt DateTime?
+  @@index([companyId])
 }
