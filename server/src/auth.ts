@@ -47,15 +47,33 @@ export async function login(req: Request, res: Response) {
   return res.json({ token });
 }
 
-export function requireAuth(req: Request, res: Response, next: NextFunction) {
+export async function requireAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const header = req.headers.authorization ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
 
+  let claims: AuthClaims;
   try {
-    const claims = jwt.verify(token, process.env.JWT_SECRET!) as AuthClaims;
-    res.locals.auth = claims;
-    return next();
+    claims = jwt.verify(token, process.env.JWT_SECRET!) as AuthClaims;
   } catch {
     return res.status(401).json({ error: "Not logged in" });
   }
+
+  const user = await prisma.user.findUnique({ where: { id: claims.userId } });
+  if (!user || !user.isActive || user.tokenVersion !== claims.tokenVersion) {
+    return res.status(401).json({ error: "Not logged in" });
+  }
+
+  res.locals.auth = {
+    userId: user.id,
+    companyId: user.companyId,
+    outletId: user.outletId,
+    role: user.role,
+    tokenVersion: user.tokenVersion,
+  } satisfies AuthClaims;
+
+  return next();
 }
