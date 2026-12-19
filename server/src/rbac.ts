@@ -13,3 +13,12 @@ export function requireRole(...allowed: string[]) {
     return next();
   };
 }
+export const STAFF_ROLES = [
+  "ADMIN",
+  "HEAD_BARISTA",
+  "CAFE_MANAGER",
+  "CASHIER",
+  "BARISTA",
+  "KITCHEN",
+  "VIEWER",
+] as const;

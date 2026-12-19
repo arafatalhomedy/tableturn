@@ -1,7 +1,7 @@
 import express from "express";
 import { login, requireAuth, type AuthClaims } from "./auth.js";
 import { prisma } from "./db.js";
-import { requireRole } from "./rbac.js";
+import { requireRole, STAFF_ROLES } from "./rbac.js";
 
 export const app = express();
 app.use(express.json());
@@ -21,21 +21,26 @@ app.get("/api/v1/health", async (_req, res) => {
 
 app.post("/api/v1/auth/login", login);
 
-app.get("/api/v1/outlets/:id/menu", requireAuth, async (req, res) => {
-  const auth = res.locals.auth as AuthClaims;
+app.get(
+  "/api/v1/outlets/:id/menu",
+  requireAuth,
+  requireRole(...STAFF_ROLES),
+  async (req, res) => {
+    const auth = res.locals.auth as AuthClaims;
 
-  // companyId comes only from the verified token, never from the URL or body
-  const outlet = await prisma.outlet.findFirst({
-    where: { id: req.params.id, companyId: auth.companyId },
-  });
+    // companyId comes only from the verified token, never from the URL or body
+    const outlet = await prisma.outlet.findFirst({
+      where: { id: req.params.id, companyId: auth.companyId },
+    });
 
-  if (!outlet) {
-    return res.status(404).json({ error: "Not found" });
-  }
+    if (!outlet) {
+      return res.status(404).json({ error: "Not found" });
+    }
 
-  // Menu items are added in a later step
-  return res.json({ outletId: outlet.id, items: [] });
-});
+    // Menu items are added in a later step
+    return res.json({ outletId: outlet.id, items: [] });
+  },
+);
 
 app.get(
   "/api/v1/reports/day",
