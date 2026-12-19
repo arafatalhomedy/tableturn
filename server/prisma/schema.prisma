@@ -27,6 +27,7 @@ model Company {
   name     String
   slug     String    @unique
   isActive Boolean   @default(true)
+  deactivatedAt DateTime?
   outlets  Outlet[]
   stations Station[]
   users    User[]
@@ -45,6 +46,7 @@ model Outlet {
   qrPayBeforeBar          Boolean @default(true)
   callPickupOnDrinksOnly  Boolean @default(false)
   isActive       Boolean   @default(true)
+  deactivatedAt  DateTime?
   stations       Station[]
   users          User[]
 
