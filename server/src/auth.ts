@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { prisma } from "./db.js";
 import { config } from "./config.js";
+import { clearFailures, isLocked, recordFailure } from "./loginLimit.js";
 const LoginBody = z.object({
   email: z.string().email(),
   password: z.string().min(1),
@@ -23,17 +24,26 @@ export async function login(req: Request, res: Response) {
     return res.status(400).json({ error: "Invalid request" });
   }
 
-  const user = await prisma.user.findUnique({
-    where: { email: parsed.data.email },
-  });
+  const { email, password } = parsed.data;
+
+  if (isLocked(email)) {
+    return res
+      .status(429)
+      .json({ error: "Too many attempts. Try again in 15 minutes." });
+  }
+
+  const user = await prisma.user.findUnique({ where: { email } });
   const passwordOk = user
-    ? await bcrypt.compare(parsed.data.password, user.passwordHash)
+    ? await bcrypt.compare(password, user.passwordHash)
     : false;
 
   // Same message for unknown email, wrong password, or deactivated user
   if (!user || !user.isActive || !passwordOk) {
+    recordFailure(email);
     return res.status(401).json({ error: "Invalid email or password" });
   }
+
+  clearFailures(email);
 
   const claims: AuthClaims = {
     userId: user.id,
