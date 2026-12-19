@@ -54,7 +54,25 @@ export async function login(req: Request, res: Response) {
   };
 
   const token = jwt.sign(claims, config.jwtSecret, { expiresIn: "8h" });
-  return res.json({ token });
+
+  const outlet = user.outletId
+    ? await prisma.outlet.findUnique({ where: { id: user.outletId } })
+    : null;
+  const station = user.stationId
+    ? await prisma.station.findUnique({ where: { id: user.stationId } })
+    : null;
+
+  // Only safe fields are sent. The password hash is never included.
+  return res.json({
+    token,
+    user: { id: user.id, name: user.name, role: user.role },
+    outlet: outlet
+      ? { id: outlet.id, code: outlet.code, name: outlet.name }
+      : null,
+    station: station
+      ? { id: station.id, name: station.name, type: station.type }
+      : null,
+  });
 }
 
 export async function requireAuth(
