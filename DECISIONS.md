@@ -21,13 +21,13 @@ Status:
 | D7 | 14 Dec 2026 | 7. Duplicate codes and sizes | Items are kept separate by normalised name. Regular and Large are grouped as sizes of one item (83 rows become 62 items). Old codes are kept for reference. | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
 | D8 | 14 Dec 2026 | 8. Happy hour | 20% off on drinks flagged in the item file, for both sizes, Monday to Friday, 4.00 to 6.59 pm, not at Koregaon Park. Cortado's "50%" is changed to 20%. | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
 | D9 | 14 Dec 2026 | 9. Choice prices | Each of the 11 choices with several prices gets one standard price, the most common in the sheet (for example, oat milk Rs 60, almond milk Rs 70, extra shot Rs 60). | Accepted assumption | Team, 14 Dec; accepted by Aditi Joshi, 14 Dec |
-
 | D12 | 14 Dec 2026 | Point of contact | Karthika Devi S is the team's single point of contact. All answers stay on one thread. | Confirmed | Aditi Joshi, 14 Dec |
 | D13 | 14 Dec 2026 | Design approval | The design document is not sent for approval until all answers are in. | Confirmed | Aditi Joshi, 14 Dec |
 | D14 | 15 Dec 2026 | 3. GST (clarifies D3) | Cortado at Koregaon Park (231) includes GST. A plain price ending in an odd amount includes GST at every cafe, including Koregaon Park: divide by 1.05 and round to the nearest rupee (231 becomes 220). | Confirmed | Aditi Joshi, 15 Dec |
 | D15 | 15 Dec 2026 | 6. Choices by cafe (clarifies D6) | The Aundh rule is a weekly rule. The system switches off almond milk and oat milk at Aundh automatically every Monday. No manager action is needed. | Confirmed | Aditi Joshi, 15 Dec |
-| D16 | 15 Dec 2026 | Design approval (updates D13) |
-
+| D16 | 15 Dec 2026 | Design approval (updates D13) | | | |
+| D17 | 19 Dec 2026 | Cross-company test endpoint | Use GET /api/v1/outlets/{id}/menu from the design document, Section 6.1. Cross-company IDs return 404. | Confirmed (per design document) | Design document Section 6.1; Aditi Joshi, 19 Dec |
+| D18 | 19 Dec 2026 | JWT, password hashing and test libraries | Not named in the design document. Chosen: jsonwebtoken (JWT), bcrypt cost 12 (hashing), Vitest (tests). | Accepted assumption (pending team confirmation) | Design document Sections 2.2, 6.1, 11; Team, 19 Dec |
 
 ## How to update this log
 
