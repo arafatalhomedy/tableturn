@@ -26,7 +26,20 @@ enum SizeName {
   REGULAR
   LARGE
 }
+enum SelectionType {
+  REQUIRED_SINGLE
+  OPTIONAL_SINGLE
+  MULTI_UP_TO_LIMIT
+}
 
+enum GroupName {
+  MILK
+  SHOT
+  SYRUP
+  SWEETNESS
+  TEMPERATURE
+  ADD_ON
+}
 model Company {
   id            String      @id @default(cuid())
   name          String
@@ -39,6 +52,8 @@ model Company {
   menuItems     MenuItem[]
   itemSizes     ItemSize[]
   outletItemPrices OutletItemPrice[]
+  modifierGroups  ModifierGroup[]
+  modifierOptions ModifierOption[]
 }
 
 model Outlet {
@@ -147,5 +162,35 @@ model OutletItemPrice {
   deactivatedAt DateTime?
 
   @@unique([outletId, sizeId])
+  @@index([companyId])
+}
+model ModifierGroup {
+  id            String        @id @default(cuid())
+  companyId     String
+  company       Company       @relation(fields: [companyId], references: [id])
+  name          GroupName
+  selectionType SelectionType
+  isActive      Boolean       @default(true)
+  deactivatedAt DateTime?
+  options       ModifierOption[]
+
+  @@unique([companyId, name])
+  @@index([companyId])
+}
+
+model ModifierOption {
+  id              String        @id @default(cuid())
+  companyId       String
+  company         Company       @relation(fields: [companyId], references: [id])
+  groupId         String
+  group           ModifierGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  name            String
+  pricePaise      Int
+  removesAllergens String[]
+  addsAllergens    String[]
+  isActive        Boolean       @default(true)
+  deactivatedAt   DateTime?
+
+  @@unique([groupId, name])
   @@index([companyId])
 }
