@@ -1,0 +1,78 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  ADMIN
+  HEAD_BARISTA
+  CAFE_MANAGER
+  CASHIER
+  BARISTA
+  KITCHEN
+  VIEWER
+}
+
+enum StationType {
+  BAR
+  KITCHEN
+  BAKERY_DISPLAY
+}
+
+model Company {
+  id       String    @id @default(cuid())
+  name     String
+  slug     String    @unique
+  isActive Boolean   @default(true)
+  outlets  Outlet[]
+  stations Station[]
+  users    User[]
+}
+
+model Outlet {
+  id             String    @id @default(cuid())
+  companyId      String
+  company        Company   @relation(fields: [companyId], references: [id])
+  code           String    // KP, BAN, KOT, VMN, AUN
+  name           String
+  address        String?
+  gstin          String?
+  fssaiLicenseNo String?
+  isActive       Boolean   @default(true)
+  stations       Station[]
+  users          User[]
+
+  @@unique([companyId, code])
+}
+
+model Station {
+  id        String      @id @default(cuid())
+  companyId String
+  company   Company     @relation(fields: [companyId], references: [id])
+  outletId  String
+  outlet    Outlet      @relation(fields: [outletId], references: [id])
+  name      String
+  type      StationType
+  isActive  Boolean     @default(true)
+  users     User[]
+}
+
+model User {
+  id            String    @id @default(cuid())
+  companyId     String
+  company       Company   @relation(fields: [companyId], references: [id])
+  outletId      String?
+  outlet        Outlet?   @relation(fields: [outletId], references: [id])
+  stationId     String?
+  station       Station?  @relation(fields: [stationId], references: [id])
+  name          String
+  email         String    @unique
+  passwordHash  String
+  role          UserRole
+  tokenVersion  Int       @default(1)
+  isActive      Boolean   @default(true)
+  deactivatedAt DateTime?
+}
