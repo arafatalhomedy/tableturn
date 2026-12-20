@@ -54,6 +54,7 @@ model Company {
   outletItemPrices OutletItemPrice[]
   modifierGroups  ModifierGroup[]
   modifierOptions ModifierOption[]
+  outletModifierAvailabilities OutletModifierAvailability[]
 }
 
 model Outlet {
@@ -73,6 +74,7 @@ model Outlet {
   stations               Station[]
   users                  User[]
   itemPrices OutletItemPrice[]
+  modifierAvailabilities OutletModifierAvailability[]
 
   @@unique([companyId, code])
   @@index([companyId])
@@ -190,7 +192,25 @@ model ModifierOption {
   addsAllergens    String[]
   isActive        Boolean       @default(true)
   deactivatedAt   DateTime?
+  outletAvailabilities OutletModifierAvailability[]
 
   @@unique([groupId, name])
+  @@index([companyId])
+}
+model OutletModifierAvailability {
+  id                   String           @id @default(cuid())
+  companyId            String
+  company              Company          @relation(fields: [companyId], references: [id])
+  outletId             String
+  outlet               Outlet           @relation(fields: [outletId], references: [id], onDelete: Restrict)
+  modifierOptionId     String
+  modifierOption       ModifierOption   @relation(fields: [modifierOptionId], references: [id], onDelete: Restrict)
+  isAvailable          Boolean          @default(true)
+  isSoldOut            Boolean          @default(false)
+  unavailableDaysOfWeek Int[]           // 1 = Monday ... 7 = Sunday
+  isActive             Boolean          @default(true)
+  deactivatedAt        DateTime?
+
+  @@unique([outletId, modifierOptionId])
   @@index([companyId])
 }
