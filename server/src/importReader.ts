@@ -49,7 +49,7 @@ export async function readMenuWorkbook(data: Buffer): Promise<ReadResult> {
   }
 
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(data);
+  await workbook.xlsx.load(data as unknown as Parameters<typeof workbook.xlsx.load>[0]);
 
   const items = workbook.getWorksheet("ITEMS");
   const modifiers = workbook.getWorksheet("MODIFIERS");
