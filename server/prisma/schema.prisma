@@ -164,6 +164,7 @@ model ItemSize {
   itemId        String
   item          MenuItem  @relation(fields: [itemId], references: [id], onDelete: Restrict)
   name          SizeName
+  itemCode      String?
   isActive      Boolean   @default(true)
   deactivatedAt DateTime?
   prices     OutletItemPrice[]
@@ -195,6 +196,8 @@ model ModifierGroup {
   company       Company       @relation(fields: [companyId], references: [id])
   name          GroupName
   selectionType SelectionType
+  minPicks      Int           @default(0)
+  maxPicks      Int?
   isActive      Boolean       @default(true)
   deactivatedAt DateTime?
   options       ModifierOption[]
@@ -210,6 +213,7 @@ model ModifierOption {
   company         Company       @relation(fields: [companyId], references: [id])
   groupId         String
   group           ModifierGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  canonicalKey    String?
   name            String
   pricePaise      Int
   removesAllergens String[]
@@ -220,6 +224,7 @@ model ModifierOption {
 
   @@unique([groupId, name])
   @@index([companyId])
+  @@index([companyId, canonicalKey])
 }
 model OutletModifierAvailability {
   id                   String           @id @default(cuid())
@@ -284,6 +289,7 @@ model MenuImportJob {
   loadedCount     Int             @default(0)
   correctedCount  Int             @default(0)
   leftOutCount    Int             @default(0)
+  errorMessage    String?
   rows            MenuImportRow[]
 
   @@index([companyId])
@@ -301,6 +307,7 @@ model MenuImportRow {
   reason      String?
   beforeValue String?
   afterValue  String?
+  details     String?
 
   @@index([companyId])
   @@index([jobId])
