@@ -40,6 +40,23 @@ enum GroupName {
   TEMPERATURE
   ADD_ON
 }
+enum ImportJobStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+enum RowOutcome {
+  LOADED
+  CORRECTED
+  LEFT_OUT
+}
+
+enum SheetName {
+  ITEMS
+  MODIFIERS
+}
 model Company {
   id            String      @id @default(cuid())
   name          String
@@ -57,6 +74,8 @@ model Company {
   outletModifierAvailabilities OutletModifierAvailability[]
   itemModifierGroups ItemModifierGroup[]
   timedPriceRules TimedPriceRule[]
+  menuImportJobs  MenuImportJob[]
+  menuImportRows  MenuImportRow[]
 }
 
 model Outlet {
@@ -252,4 +271,37 @@ model TimedPriceRule {
   deactivatedAt DateTime?
 
   @@index([companyId])
+}
+model MenuImportJob {
+  id              String          @id @default(cuid())
+  companyId       String
+  company         Company         @relation(fields: [companyId], references: [id])
+  fileName        String
+  uploadedByUserId String
+  status          ImportJobStatus @default(QUEUED)
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  loadedCount     Int             @default(0)
+  correctedCount  Int             @default(0)
+  leftOutCount    Int             @default(0)
+  rows            MenuImportRow[]
+
+  @@index([companyId])
+}
+
+model MenuImportRow {
+  id          String     @id @default(cuid())
+  companyId   String
+  company     Company    @relation(fields: [companyId], references: [id])
+  jobId       String
+  job         MenuImportJob @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  sheet       SheetName
+  sourceRow   Int
+  outcome     RowOutcome
+  reason      String?
+  beforeValue String?
+  afterValue  String?
+
+  @@index([companyId])
+  @@index([jobId])
 }
