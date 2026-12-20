@@ -55,6 +55,7 @@ model Company {
   modifierGroups  ModifierGroup[]
   modifierOptions ModifierOption[]
   outletModifierAvailabilities OutletModifierAvailability[]
+  itemModifierGroups ItemModifierGroup[]
 }
 
 model Outlet {
@@ -129,6 +130,7 @@ model MenuItem {
   isActive      Boolean     @default(true)
   deactivatedAt DateTime?
   sizes         ItemSize[]
+  modifierGroups ItemModifierGroup[]
 
   @@unique([companyId, canonicalKey])
   @@index([companyId])
@@ -175,6 +177,7 @@ model ModifierGroup {
   isActive      Boolean       @default(true)
   deactivatedAt DateTime?
   options       ModifierOption[]
+  items ItemModifierGroup[]
 
   @@unique([companyId, name])
   @@index([companyId])
@@ -212,5 +215,20 @@ model OutletModifierAvailability {
   deactivatedAt        DateTime?
 
   @@unique([outletId, modifierOptionId])
+  @@index([companyId])
+}
+model ItemModifierGroup {
+  id              String        @id @default(cuid())
+  companyId       String
+  company         Company       @relation(fields: [companyId], references: [id])
+  menuItemId      String
+  menuItem        MenuItem      @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  modifierGroupId String
+  modifierGroup   ModifierGroup @relation(fields: [modifierGroupId], references: [id], onDelete: Restrict)
+  sortOrder       Int           @default(0)
+  isActive        Boolean       @default(true)
+  deactivatedAt   DateTime?
+
+  @@unique([menuItemId, modifierGroupId])
   @@index([companyId])
 }
