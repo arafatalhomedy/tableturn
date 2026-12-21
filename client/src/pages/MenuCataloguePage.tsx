@@ -9,6 +9,7 @@ import {
   type StationType,
 } from "../api/menuApi";
 import { MenuItemDetailDrawer } from "../components/MenuItemDetailDrawer";
+import { MenuImportModal } from "../components/MenuImportModal";
 
 interface MenuCataloguePageProps {
   session: AuthSession;
@@ -43,6 +44,7 @@ export function MenuCataloguePage({ session, onLogout }: MenuCataloguePageProps)
   const [presetId, setPresetId] = useState<string>("live");
   const [menu, setMenu] = useState<OutletMenuResponse | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -114,6 +116,15 @@ export function MenuCataloguePage({ session, onLogout }: MenuCataloguePageProps)
           </div>
         </div>
         <div className="topbar-actions">
+          {session.user.role === "ADMIN" && (
+            <button
+              className="btn btn-primary"
+              type="button"
+              onClick={() => setShowImportModal(true)}
+            >
+              Import Excel Menu
+            </button>
+          )}
           <button className="btn btn-ghost" type="button" onClick={onLogout}>
             Sign out
           </button>
@@ -282,6 +293,17 @@ export function MenuCataloguePage({ session, onLogout }: MenuCataloguePageProps)
           token={session.token}
           itemId={selectedItemId}
           onClose={() => setSelectedItemId(null)}
+        />
+      )}
+
+      {showImportModal && (
+        <MenuImportModal
+          token={session.token}
+          onClose={() => setShowImportModal(false)}
+          onImportDone={() => {
+            loadOutlets();
+            loadMenu();
+          }}
         />
       )}
     </div>
