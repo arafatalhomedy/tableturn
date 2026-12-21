@@ -76,6 +76,7 @@ model Company {
   timedPriceRules TimedPriceRule[]
   menuImportJobs  MenuImportJob[]
   menuImportRows  MenuImportRow[]
+  allergenCorrections AllergenCorrection[]
 }
 
 model Outlet {
@@ -131,6 +132,7 @@ model User {
   tokenVersion  Int       @default(1)
   isActive      Boolean   @default(true)
   deactivatedAt DateTime?
+  allergenCorrections AllergenCorrection[]
 
   @@index([companyId])
 }
@@ -152,6 +154,7 @@ model MenuItem {
   deactivatedAt DateTime?
   sizes         ItemSize[]
   modifierGroups ItemModifierGroup[]
+  allergenCorrections AllergenCorrection[]
 
   @@unique([companyId, canonicalKey])
   @@index([companyId])
@@ -217,6 +220,7 @@ model ModifierOption {
   isActive        Boolean       @default(true)
   deactivatedAt   DateTime?
   outletAvailabilities OutletModifierAvailability[]
+  allergenCorrections AllergenCorrection[]
 
   @@unique([groupId, name])
   @@index([companyId])
@@ -304,4 +308,24 @@ model MenuImportRow {
 
   @@index([companyId])
   @@index([jobId])
+}
+model AllergenCorrection {
+  id               String          @id @default(cuid())
+  companyId        String
+  company          Company         @relation(fields: [companyId], references: [id])
+  menuItemId       String?
+  menuItem         MenuItem?       @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  modifierOptionId String?
+  modifierOption   ModifierOption? @relation(fields: [modifierOptionId], references: [id], onDelete: Restrict)
+  field            String
+  oldValue         String
+  newValue         String
+  reason           String
+  changedByUserId  String
+  changedBy        User            @relation(fields: [changedByUserId], references: [id], onDelete: Restrict)
+  changedAt        DateTime        @default(now())
+  isActive         Boolean         @default(true)
+  deactivatedAt    DateTime?
+
+  @@index([companyId])
 }
