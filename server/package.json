@@ -7,6 +7,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "start": "node dist/index.js",
+    "seed:menu": "tsx src/seedMenu.ts",
     "postinstall": "prisma skills sync || exit 0",
     "test": "vitest run"
   },
