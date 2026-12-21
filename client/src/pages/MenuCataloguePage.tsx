@@ -8,6 +8,7 @@ import {
   type OutletSummary,
   type StationType,
 } from "../api/menuApi";
+import { MenuItemDetailDrawer } from "../components/MenuItemDetailDrawer";
 
 interface MenuCataloguePageProps {
   session: AuthSession;
@@ -41,6 +42,7 @@ export function MenuCataloguePage({ session, onLogout }: MenuCataloguePageProps)
   const [search, setSearch] = useState("");
   const [presetId, setPresetId] = useState<string>("live");
   const [menu, setMenu] = useState<OutletMenuResponse | null>(null);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -201,6 +203,7 @@ export function MenuCataloguePage({ session, onLogout }: MenuCataloguePageProps)
                 key={item.id}
                 type="button"
                 className="card"
+                onClick={() => setSelectedItemId(item.id)}
               >
                 <div className="card-header">
                   <div>
@@ -273,6 +276,14 @@ export function MenuCataloguePage({ session, onLogout }: MenuCataloguePageProps)
           </section>
         )}
       </main>
+
+      {selectedItemId && (
+        <MenuItemDetailDrawer
+          token={session.token}
+          itemId={selectedItemId}
+          onClose={() => setSelectedItemId(null)}
+        />
+      )}
     </div>
   );
 }
