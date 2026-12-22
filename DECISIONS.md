@@ -60,6 +60,12 @@ Status:
 
 | D47 | 22 Dec 2026 | Orders scope (Week 2 task 2) | Built strictly from the task card: orders from four sources saved with their source name, server-calculated totals (Section 7.1), and status changes that refuse illegal moves with 409 (Section 6.2). Team choices where the design is silent: ORDER_DESK is added as a fourth channel because the task card names it (the design lists COUNTER, CAPTAIN, TABLE_QR); captain orders are placed by a Cashier or Cafe Manager with a table; table-QR guests order with the table's QR token and no login, and the order waits as PENDING_PAYMENT (D1); cancelling is included with a reason, as Section 6.2 defines it; status changes are allowed for all staff except Viewer. Kitchen tickets, live bar screen, sold-out locking, stock limits, the DAIRY FREE alert, reading an order back and day close are not part of this task. | Team decision (pending team confirmation) | Task card; design document Sections 5.1, 5.2, 6.1, 6.2, 7.1; D1, D46; Team, 22 Dec |
 
+| D48 | 22 Dec 2026 | CR-01 Drink subscription | Approved for the January release. Guests pay Rs 1,999 for 20 regular coffees a month, usable at any cafe. The cashier finds the guest by phone number, sees how many coffees are left, and uses "Subscription" as the payment. A cancelled order gives the coffee back. Each cafe's day summary shows subscription coffees used. Effort about 6 person-days. | Confirmed | Aditi Joshi, 22 Dec |
+| D49 | 22 Dec 2026 | Combined five-cafe report (trade-off for D48) | The combined report for all five cafes moves to the next release to make room for D48. Each cafe's own day summary stays. | Confirmed | Aditi Joshi, 22 Dec |
+| D50 | 22 Dec 2026 | What the subscription covers (D48) | A regular coffee is any standard hot or iced espresso-based drink in the Regular size (D7). Seasonal items and food are not included. Extras such as oat milk or an extra shot are paid at the normal price; the subscription covers only the base drink. | Confirmed | Aditi Joshi, 22 Dec |
+| D51 | 22 Dec 2026 | Subscription payment and GST (D48) | Guests pay the Rs 1,999 at the counter or online. GST applies as for any other drink sale. Not fully decided by the client. | Accepted assumption | Aditi Joshi, 22 Dec |
+| D52 | 22 Dec 2026 | Unused subscription coffees (D48) | Coffees not used by the end of the month expire. Not fully decided by the client. | Accepted assumption | Aditi Joshi, 22 Dec |
+
 ## How to update this log
 
 - When the client answers something, add a new row with the date.
