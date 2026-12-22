@@ -2,7 +2,7 @@ import express from "express";
 import { login, requireAuth, type AuthClaims } from "./auth.js";
 import { prisma } from "./db.js";
 import { canUseOutlet, requirePermission } from "./rbac.js";
-
+import { createOrder, orderAccess } from "./orders.js";
 export const app = express();
 app.use(express.json());
 
@@ -41,7 +41,7 @@ app.get(
     return res.json({ outletId: outlet.id, items: [] });
   },
 );
-
+app.post("/api/v1/orders", orderAccess, createOrder);
 app.get(
   "/api/v1/reports/day",
   requireAuth,
