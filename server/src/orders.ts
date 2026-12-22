@@ -1,8 +1,9 @@
 import type { NextFunction, Request, Response } from "express";
+import type { OrderStatus, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireAuth, type AuthClaims } from "./auth.js";
 import { prisma } from "./db.js";
-import { canUseOutlet, requirePermission } from "./rbac.js";
+import { can, canUseOutlet, requirePermission } from "./rbac.js";
 import { priceOrder, type HappyHourRule } from "./pricing.js";
 
 const STAFF_CHANNELS = ["COUNTER", "CAPTAIN", "ORDER_DESK"] as const;
@@ -55,7 +56,26 @@ function startOfIstDay(now: Date): Date {
   ist.setUTCHours(0, 0, 0, 0);
   return new Date(ist.getTime() - IST_OFFSET_MS);
 }
-
+async function loadHappyHour(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  outletId: string,
+): Promise<HappyHourRule | null> {
+  const rule = await tx.timedPriceRule.findFirst({
+    where: { companyId, outletId, isActive: true },
+  });
+  return rule
+    ? {
+        id: rule.id,
+        discountPct: rule.discountPct,
+        startHour: rule.startHour,
+        startMinute: rule.startMinute,
+        endHour: rule.endHour,
+        endMinute: rule.endMinute,
+        daysOfWeek: rule.daysOfWeek,
+      }
+    : null;
+}
 export async function createOrder(req: Request, res: Response) {
   const parsed = CreateOrderBody.safeParse(req.body);
   if (!parsed.success) {
@@ -149,20 +169,7 @@ export async function createOrder(req: Request, res: Response) {
 
       // 3. Price on the server (Section 7.1). Staff orders are paid now; table-QR waits (D1).
       const now = new Date();
-      const rule = await tx.timedPriceRule.findFirst({
-        where: { companyId, outletId, isActive: true },
-      });
-      const happyHour: HappyHourRule | null = rule
-        ? {
-            id: rule.id,
-            discountPct: rule.discountPct,
-            startHour: rule.startHour,
-            startMinute: rule.startMinute,
-            endHour: rule.endHour,
-            endMinute: rule.endMinute,
-            daysOfWeek: rule.daysOfWeek,
-          }
-        : null;
+      const happyHour = await loadHappyHour(tx, companyId, outletId);
       const priced = priceOrder(
         lines.map((l) => ({
           unitBasePaise: l.price.pricePaise,
@@ -223,6 +230,140 @@ export async function createOrder(req: Request, res: Response) {
     });
 
     return res.status(201).json(order);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    throw err;
+  }
+}
+
+// Design Section 6.2: the only legal moves. Everything else is 409 and changes nothing.
+const NEXT: Record<OrderStatus, OrderStatus[]> = {
+  PENDING_PAYMENT: ["PAID", "CANCELLED"],
+  PAID: ["IN_PROGRESS", "CANCELLED"],
+  IN_PROGRESS: ["READY", "CANCELLED"],
+  READY: ["COMPLETED", "CANCELLED"],
+  COMPLETED: [],
+  CANCELLED: [],
+};
+const STARTED: OrderStatus[] = ["IN_PROGRESS", "READY"];
+
+const StatusBody = z.object({
+  status: z.enum(["PAID", "IN_PROGRESS", "READY", "COMPLETED", "CANCELLED"]),
+  paymentMode: z.enum(["CASH", "UPI", "CARD", "OTHER"]).optional(),
+  reason: z
+    .enum([
+      "GUEST_CHANGED_MIND",
+      "WRONG_ENTRY",
+      "ITEM_NOT_AVAILABLE",
+      "REMAKE",
+      "OTHER",
+    ])
+    .optional(),
+  note: z.string().trim().min(1).max(200).optional(),
+});
+
+export async function updateOrderStatus(req: Request, res: Response) {
+  const parsed = StatusBody.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid request" });
+  }
+  const body = parsed.data;
+  const auth = res.locals.auth as AuthClaims;
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: String(req.params.id), companyId: auth.companyId },
+        include: { items: { include: { menuItem: true } } },
+      });
+      if (!order || !canUseOutlet(auth, order.outletId))
+        throw new HttpError(404, "Not found");
+
+      const to = body.status;
+      if (!NEXT[order.status].includes(to))
+        throw new HttpError(409, "Illegal status change");
+
+      const data: Prisma.OrderUpdateManyMutationInput = { status: to };
+
+      if (to === "CANCELLED") {
+        if (!body.reason)
+          throw new HttpError(400, "A reason is required to cancel");
+        if (body.reason === "OTHER" && !body.note) {
+          throw new HttpError(
+            400,
+            "A note is required when the reason is OTHER",
+          );
+        }
+        const started = STARTED.includes(order.status);
+        if (started && !can(auth.role, "order:cancel-started")) {
+          throw new HttpError(
+            409,
+            "Only a Cafe Manager or Admin can cancel after the bar has started",
+          );
+        }
+        if (!started && !can(auth.role, "order:cancel-unstarted")) {
+          throw new HttpError(403, "Not allowed for this role");
+        }
+        await tx.orderCancellation.create({
+          data: {
+            companyId: order.companyId,
+            outletId: order.outletId,
+            orderId: order.id,
+            cancelledByUserId: auth.userId,
+            reason: body.reason,
+            note: body.note ?? null,
+          },
+        });
+      }
+
+      if (to === "PAID") {
+        if (!body.paymentMode)
+          throw new HttpError(400, "Payment mode is required");
+        // Happy Hour is decided at payment time (Section 7.1)
+        const now = new Date();
+        const priced = priceOrder(
+          order.items.map((i) => ({
+            unitBasePaise: i.unitBasePaise,
+            modifierPaise: [i.unitModifiersPaise],
+            quantity: i.quantity,
+            isHappyHour: i.menuItem.isHappyHour,
+          })),
+          await loadHappyHour(tx, order.companyId, order.outletId),
+          now,
+        );
+        Object.assign(data, {
+          paymentMode: body.paymentMode,
+          paidAt: now,
+          subtotalPaise: priced.subtotalPaise,
+          discountPaise: priced.discountPaise,
+          gstPaise: priced.gstPaise,
+          grandTotalPaise: priced.grandTotalPaise,
+          appliedRuleId: priced.appliedRuleId,
+        });
+        for (const [i, item] of order.items.entries()) {
+          await tx.orderItem.update({
+            where: { id: item.id },
+            data: {
+              unitDiscountPaise: priced.lines[i]!.unitDiscountPaise,
+              unitNetPaise: priced.lines[i]!.unitNetPaise,
+            },
+          });
+        }
+      }
+
+      // Only changes the order if nobody else changed it first
+      const result = await tx.order.updateMany({
+        where: { id: order.id, status: order.status },
+        data,
+      });
+      if (result.count === 0)
+        throw new HttpError(409, "Order changed, try again");
+      return tx.order.findUniqueOrThrow({ where: { id: order.id } });
+    });
+
+    return res.json(updated);
   } catch (err) {
     if (err instanceof HttpError) {
       return res.status(err.status).json({ error: err.message });

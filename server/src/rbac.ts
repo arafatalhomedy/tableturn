@@ -23,6 +23,14 @@ export const PERMISSIONS = {
   "order:create": ["CASHIER", "CAFE_MANAGER", "ADMIN"], // 6.1 POST /orders
   "order:cancel-unstarted": ["CASHIER", "CAFE_MANAGER", "ADMIN"], // 2.2 Cashier: cancel unstarted orders
   "order:cancel-started": ["CAFE_MANAGER", "ADMIN"], // 6.2 only Cafe Manager or Admin
+  "order:status": [
+    "ADMIN",
+    "HEAD_BARISTA",
+    "CAFE_MANAGER",
+    "CASHIER",
+    "BARISTA",
+    "KITCHEN",
+  ], // 6.1 status route "Staff"; not Viewer (D47)
   "soldout:set": ["CAFE_MANAGER", "HEAD_BARISTA"], // 2.2 Cafe Manager and Head Barista
   "tickets:read": ["BARISTA", "KITCHEN", "HEAD_BARISTA", "CAFE_MANAGER"], // 6.1 GET /kitchen/tickets
   "ticket:ready": ["BARISTA", "KITCHEN", "HEAD_BARISTA", "CAFE_MANAGER"], // 6.1 POST /kitchen/tickets/{id}/ready

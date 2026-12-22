@@ -144,7 +144,7 @@ beforeAll(async () => {
   });
 
   const hash = await bcrypt.hash(password, 12);
-  for (const role of ["CASHIER", "VIEWER"] as const) {
+  for (const role of ["CASHIER", "CAFE_MANAGER", "VIEWER"] as const) {
     await prisma.user.create({
       data: {
         companyId: company.id,
@@ -161,6 +161,7 @@ beforeAll(async () => {
   baseUrl = `http://localhost:${(server.address() as AddressInfo).port}`;
   tokens.CASHIER = await login(`cashier-${suffix}@test.local`);
   tokens.VIEWER = await login(`viewer-${suffix}@test.local`);
+  tokens.CAFE_MANAGER = await login(`cafe_manager-${suffix}@test.local`);
 });
 
 afterAll(async () => {
@@ -277,5 +278,145 @@ describe("POST /api/v1/orders (task 2, D47)", () => {
       await post(staffOrder("COUNTER"), tokens.CASHIER)
     ).json();
     expect(second.dailyTokenNo).toBe(first.dailyTokenNo + 1);
+  });
+});
+
+function setStatus(
+  id: string,
+  body: Record<string, unknown>,
+  token = tokens.CASHIER,
+) {
+  return fetch(`${baseUrl}/api/v1/orders/${id}/status`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+async function paidOrderId() {
+  return (await (await post(staffOrder("COUNTER"), tokens.CASHIER)).json())
+    .id as string;
+}
+
+async function statusInDb(id: string) {
+  return (await prisma.order.findUniqueOrThrow({ where: { id } })).status;
+}
+
+describe("POST /api/v1/orders/:id/status (design Section 6.2)", () => {
+  it("moves a paid order forward step by step", async () => {
+    const id = await paidOrderId();
+    for (const status of ["IN_PROGRESS", "READY", "COMPLETED"]) {
+      expect((await setStatus(id, { status })).status).toBe(200);
+    }
+    expect(await statusInDb(id)).toBe("COMPLETED");
+  });
+
+  it("refuses going backwards and keeps the status", async () => {
+    const id = await paidOrderId();
+    await setStatus(id, { status: "IN_PROGRESS" });
+    await setStatus(id, { status: "READY" });
+    const res = await setStatus(id, { status: "PAID", paymentMode: "CASH" });
+    expect(res.status).toBe(409);
+    expect(await statusInDb(id)).toBe("READY");
+  });
+
+  it("refuses skipping payment for a table-QR order and keeps the status", async () => {
+    const qr = await (
+      await post({
+        channel: "TABLE_QR",
+        qrToken,
+        guestFirstName: "Asha",
+        items: [latteLine()],
+      })
+    ).json();
+    const res = await setStatus(qr.id, { status: "IN_PROGRESS" });
+    expect(res.status).toBe(409);
+    expect(await statusInDb(qr.id)).toBe("PENDING_PAYMENT");
+  });
+
+  it("records payment for a table-QR order", async () => {
+    const qr = await (
+      await post({
+        channel: "TABLE_QR",
+        qrToken,
+        guestFirstName: "Asha",
+        items: [latteLine()],
+      })
+    ).json();
+    const res = await setStatus(qr.id, { status: "PAID", paymentMode: "UPI" });
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.status).toBe("PAID");
+    expect(body.paymentMode).toBe("UPI");
+    expect(body.paidAt).not.toBeNull();
+  });
+
+  it("needs a payment mode to record payment", async () => {
+    const qr = await (
+      await post({
+        channel: "TABLE_QR",
+        qrToken,
+        guestFirstName: "Asha",
+        items: [latteLine()],
+      })
+    ).json();
+    const res = await setStatus(qr.id, { status: "PAID" });
+    expect(res.status).toBe(400);
+    expect(await statusInDb(qr.id)).toBe("PENDING_PAYMENT");
+  });
+
+  it("lets a cashier cancel an unstarted order with a reason", async () => {
+    const id = await paidOrderId();
+    const res = await setStatus(id, {
+      status: "CANCELLED",
+      reason: "GUEST_CHANGED_MIND",
+    });
+    expect(res.status).toBe(200);
+    expect(await statusInDb(id)).toBe("CANCELLED");
+    expect(
+      await prisma.orderCancellation.count({ where: { orderId: id } }),
+    ).toBe(1);
+  });
+
+  it("refuses a cashier cancelling after the bar has started and keeps the status", async () => {
+    const id = await paidOrderId();
+    await setStatus(id, { status: "IN_PROGRESS" });
+    const res = await setStatus(id, { status: "CANCELLED", reason: "REMAKE" });
+    expect(res.status).toBe(409);
+    expect(await statusInDb(id)).toBe("IN_PROGRESS");
+  });
+
+  it("lets a manager cancel after the bar has started", async () => {
+    const id = await paidOrderId();
+    await setStatus(id, { status: "IN_PROGRESS" });
+    const res = await setStatus(
+      id,
+      { status: "CANCELLED", reason: "REMAKE" },
+      tokens.CAFE_MANAGER,
+    );
+    expect(res.status).toBe(200);
+    expect(await statusInDb(id)).toBe("CANCELLED");
+  });
+
+  it("needs a note when the reason is OTHER", async () => {
+    const id = await paidOrderId();
+    const res = await setStatus(id, { status: "CANCELLED", reason: "OTHER" });
+    expect(res.status).toBe(400);
+    expect(await statusInDb(id)).toBe("PAID");
+  });
+
+  it("refuses a Viewer (403)", async () => {
+    const id = await paidOrderId();
+    const res = await setStatus(id, { status: "IN_PROGRESS" }, tokens.VIEWER);
+    expect(res.status).toBe(403);
+    expect(await statusInDb(id)).toBe("PAID");
+  });
+
+  it("gives 404 for an order that does not exist", async () => {
+    const res = await setStatus("no-such-order", { status: "IN_PROGRESS" });
+    expect(res.status).toBe(404);
   });
 });
