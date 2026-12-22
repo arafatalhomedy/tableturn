@@ -155,3 +155,8 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+# AI coding tool files
+.agents/
+.claude/
+.cursor/
+.devin/
