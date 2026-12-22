@@ -57,6 +57,37 @@ enum SheetName {
   ITEMS
   MODIFIERS
 }
+
+enum OrderChannel {
+  COUNTER
+  CAPTAIN
+  TABLE_QR
+  ORDER_DESK
+}
+
+enum PaymentMode {
+  CASH
+  UPI
+  CARD
+  OTHER
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID
+  IN_PROGRESS
+  READY
+  COMPLETED
+  CANCELLED
+}
+
+enum CancelReason {
+  GUEST_CHANGED_MIND
+  WRONG_ENTRY
+  ITEM_NOT_AVAILABLE
+  REMAKE
+  OTHER
+}
 model Company {
   id            String      @id @default(cuid())
   name          String
@@ -76,6 +107,9 @@ model Company {
   timedPriceRules TimedPriceRule[]
   menuImportJobs  MenuImportJob[]
   menuImportRows  MenuImportRow[]
+  cafeTables         CafeTable[]
+  orders             Order[]
+  orderCancellations OrderCancellation[]
 }
 
 model Outlet {
@@ -97,6 +131,9 @@ model Outlet {
   itemPrices OutletItemPrice[]
   modifierAvailabilities OutletModifierAvailability[]
   timedPriceRules TimedPriceRule[]
+  cafeTables         CafeTable[]
+  orders             Order[]
+  orderCancellations OrderCancellation[]
 
   @@unique([companyId, code])
   @@index([companyId])
@@ -131,6 +168,7 @@ model User {
   tokenVersion  Int       @default(1)
   isActive      Boolean   @default(true)
   deactivatedAt DateTime?
+  orderCancellations OrderCancellation[]
 
   @@index([companyId])
 }
@@ -152,6 +190,7 @@ model MenuItem {
   deactivatedAt DateTime?
   sizes         ItemSize[]
   modifierGroups ItemModifierGroup[]
+  orderItems     OrderItem[]
 
   @@unique([companyId, canonicalKey])
   @@index([companyId])
@@ -167,6 +206,7 @@ model ItemSize {
   isActive      Boolean   @default(true)
   deactivatedAt DateTime?
   prices     OutletItemPrice[]
+  orderItems OrderItem[]
 
   @@unique([itemId, name])
   @@index([companyId])
@@ -304,4 +344,82 @@ model MenuImportRow {
 
   @@index([companyId])
   @@index([jobId])
+}
+model CafeTable {
+  id        String  @id @default(cuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+  outletId  String
+  outlet    Outlet  @relation(fields: [outletId], references: [id], onDelete: Restrict)
+  tableNo   Int
+  qrToken   String  @unique
+  isActive  Boolean @default(true)
+  orders    Order[]
+
+  @@unique([outletId, tableNo])
+  @@index([companyId])
+}
+
+model Order {
+  id              String       @id @default(cuid())
+  companyId       String
+  company         Company      @relation(fields: [companyId], references: [id])
+  outletId        String
+  outlet          Outlet       @relation(fields: [outletId], references: [id], onDelete: Restrict)
+  dailyTokenNo    Int
+  channel         OrderChannel
+  tableId         String?
+  table           CafeTable?   @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  guestFirstName  String
+  status          OrderStatus
+  paymentMode     PaymentMode?
+  paidAt          DateTime?
+  subtotalPaise   Int
+  discountPaise   Int
+  gstPaise        Int
+  grandTotalPaise Int
+  appliedRuleId   String?
+  createdByUserId String?
+  createdAt       DateTime     @default(now())
+  items           OrderItem[]
+  cancellations   OrderCancellation[]
+
+  @@index([companyId, outletId, paidAt])
+}
+
+model OrderItem {
+  id                 String      @id @default(cuid())
+  orderId            String
+  order              Order       @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  menuItemId         String
+  menuItem           MenuItem    @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  itemSizeId         String
+  itemSize           ItemSize    @relation(fields: [itemSizeId], references: [id], onDelete: Restrict)
+  itemNameSnapshot   String
+  sizeLabelSnapshot  String
+  stationType        StationType
+  unitBasePaise      Int
+  unitModifiersPaise Int
+  unitDiscountPaise  Int
+  unitNetPaise       Int
+  quantity           Int
+  modifiersSnapshot  Json
+}
+
+model OrderCancellation {
+  id                String       @id @default(cuid())
+  companyId         String
+  company           Company      @relation(fields: [companyId], references: [id])
+  outletId          String
+  outlet            Outlet       @relation(fields: [outletId], references: [id], onDelete: Restrict)
+  orderId           String
+  order             Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orderItemId       String?
+  cancelledByUserId String
+  cancelledBy       User         @relation(fields: [cancelledByUserId], references: [id], onDelete: Restrict)
+  reason            CancelReason
+  note              String?
+  createdAt         DateTime     @default(now())
+
+  @@index([companyId])
 }

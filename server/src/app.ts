@@ -1,7 +1,8 @@
 import express from "express";
 import { login, requireAuth, type AuthClaims } from "./auth.js";
 import { prisma } from "./db.js";
-import { requireRole, STAFF_ROLES } from "./rbac.js";
+import { canUseOutlet, requirePermission } from "./rbac.js";
+import { createOrder, orderAccess, updateOrderStatus } from "./orders.js";
 
 export const app = express();
 app.use(express.json());
@@ -24,7 +25,7 @@ app.post("/api/v1/auth/login", login);
 app.get(
   "/api/v1/outlets/:id/menu",
   requireAuth,
-  requireRole(...STAFF_ROLES),
+  requirePermission("menu:read"),
   async (req, res) => {
     const auth = res.locals.auth as AuthClaims;
 
@@ -33,7 +34,7 @@ app.get(
       where: { id: req.params.id, companyId: auth.companyId },
     });
 
-    if (!outlet) {
+    if (!outlet || !canUseOutlet(auth, outlet.id)) {
       return res.status(404).json({ error: "Not found" });
     }
 
@@ -41,11 +42,17 @@ app.get(
     return res.json({ outletId: outlet.id, items: [] });
   },
 );
-
+app.post("/api/v1/orders", orderAccess, createOrder);
+app.post(
+  "/api/v1/orders/:id/status",
+  requireAuth,
+  requirePermission("order:status"),
+  updateOrderStatus,
+);
 app.get(
   "/api/v1/reports/day",
   requireAuth,
-  requireRole("ADMIN", "CAFE_MANAGER", "VIEWER"),
+  requirePermission("report:read"),
   (_req, res) => {
     // Real totals come after orders are built
     res.json({ report: "placeholder" });
