@@ -29,6 +29,15 @@ export function getMenuImportQueue(): Queue<MenuImportJobPayload> {
   if (!queueInstance) {
     queueInstance = new Queue<MenuImportJobPayload>(MENU_IMPORT_QUEUE_NAME, {
       connection: getBullMqConnection(),
+      defaultJobOptions: {
+        attempts: 3,
+        backoff: {
+          type: "exponential",
+          delay: 1000,
+        },
+        removeOnComplete: { count: 100 },
+        removeOnFail: { count: 100 },
+      },
     });
   }
   return queueInstance;
@@ -38,23 +47,37 @@ export async function enqueueMenuImportJob(payload: MenuImportJobPayload): Promi
   const queue = getMenuImportQueue();
   await queue.add("import-menu", payload, {
     jobId: payload.jobId,
-    removeOnComplete: 50,
-    removeOnFail: 50,
   });
 }
 
 export async function processMenuImportBullJob(
-  job: Pick<Job<MenuImportJobPayload>, "data">,
+  job: Pick<Job<MenuImportJobPayload>, "data"> & {
+    updateProgress?: (progress: number | object) => Promise<void>;
+  },
 ): Promise<void> {
   const { jobId, companyId, uploadedByUserId, fileName, fileBase64 } = job.data;
   const buffer = Buffer.from(fileBase64, "base64");
-  await runMenuImport({
+
+  if (job.updateProgress) {
+    await job.updateProgress({ stage: "parsing", pct: 10 });
+  }
+
+  const result = await runMenuImport({
     companyId,
     uploadedByUserId,
     fileName,
     buffer,
     existingJobId: jobId,
+    logPerRow: true,
   });
+
+  if (job.updateProgress) {
+    await job.updateProgress({
+      stage: "done",
+      pct: 100,
+      totalRows: result.parsed.summary.totalRows,
+    });
+  }
 }
 
 export function startMenuImportWorker(): Worker<MenuImportJobPayload> {
@@ -66,10 +89,19 @@ export function startMenuImportWorker(): Worker<MenuImportJobPayload> {
     {
       connection: getBullMqConnection(),
       concurrency: 1,
+      lockDuration: 120000,
     },
   );
+  worker.on("completed", (job) => {
+    console.log(`[menu-import-worker] completed job=${job.data.jobId}`);
+  });
+  worker.on("failed", (job, err) => {
+    console.error(
+      `[menu-import-worker] failed job=${job?.data?.jobId ?? job?.id ?? "unknown"}: ${err.message}`,
+    );
+  });
   worker.on("error", (err) => {
-    console.error("menu-import worker error:", err.message);
+    console.error("[menu-import-worker] error:", err.message);
   });
   return worker;
 }
