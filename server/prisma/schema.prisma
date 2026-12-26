@@ -223,6 +223,8 @@ model OutletItemPrice {
   isAvailable   Boolean   @default(true)
   isSoldOut     Boolean   @default(false)
   stockLimit    Int?
+  soldToday     Int       @default(0)
+  soldDateIst   String?   // IST day that soldToday belongs to, "2026-12-26"
   isActive      Boolean   @default(true)
   deactivatedAt DateTime?
 
