@@ -147,11 +147,21 @@ export async function createOrder(req: Request, res: Response) {
         },
       });
 
+      // Lock the chosen choices at this cafe, so one cannot be marked sold out halfway (Section 8)
+      const choiceStock = await tx.$queryRaw<
+        { modifierOptionId: string; isSoldOut: boolean }[]
+      >`SELECT "modifierOptionId", "isSoldOut" FROM "OutletModifierAvailability"
+        WHERE "outletId" = ${outletId} AND "modifierOptionId" = ANY(${optionIds})
+        ORDER BY "modifierOptionId" FOR UPDATE`;
+
       const lines = body.items.map((input) => {
         const size = sizes.find((s) => s.id === input.itemSizeId);
         const price = size?.prices[0];
         if (!size || !size.item.isActive || !price) {
           throw new HttpError(400, "Item not sold at this cafe");
+        }
+        if (price.isSoldOut) {
+          throw new HttpError(409, `${size.item.name} is sold out`);
         }
         const chosen = input.modifierOptionIds.map((id) => {
           const option = options.find((o) => o.id === id);
@@ -162,6 +172,8 @@ export async function createOrder(req: Request, res: Response) {
           );
           if (!option || !attached)
             throw new HttpError(400, "Choice not allowed for this item");
+          if (choiceStock.some((c) => c.modifierOptionId === id && c.isSoldOut))
+            throw new HttpError(409, `${option.name} is sold out`);
           return option;
         });
         return { input, size, price, chosen };

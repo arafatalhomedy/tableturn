@@ -14,6 +14,7 @@ let baner: string;
 let koregaonPark: string;
 let tableId: string;
 let qrToken: string;
+let latteId: string;
 let largeLatte: string;
 let oatMilk: string;
 let extraShot: string;
@@ -76,6 +77,7 @@ beforeAll(async () => {
       isHappyHour: true,
     },
   });
+  latteId = latte.id;
   largeLatte = (
     await prisma.itemSize.create({
       data: { companyId: company.id, itemId: latte.id, name: "LARGE" },
@@ -418,5 +420,97 @@ describe("POST /api/v1/orders/:id/status (design Section 6.2)", () => {
   it("gives 404 for an order that does not exist", async () => {
     const res = await setStatus("no-such-order", { status: "IN_PROGRESS" });
     expect(res.status).toBe(404);
+  });
+});
+
+describe("PATCH /api/v1/outlets/:id/availability (sold out, D53)", () => {
+  function setSoldOut(
+    body: unknown,
+    token = tokens.CAFE_MANAGER,
+    outletId = baner,
+  ) {
+    return fetch(`${baseUrl}/api/v1/outlets/${outletId}/availability`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+  }
+  const qrOrder = () => ({
+    channel: "TABLE_QR",
+    qrToken,
+    guestFirstName: "Asha",
+    items: [latteLine()],
+  });
+
+  it("refuses a sold-out item from the counter and the table QR, then sells it again", async () => {
+    const off = await setSoldOut({ menuItemId: latteId, isSoldOut: true });
+    expect(off.status).toBe(200);
+    expect((await post(staffOrder("COUNTER"), tokens.CASHIER)).status).toBe(
+      409,
+    );
+    expect((await post(qrOrder())).status).toBe(409);
+
+    await setSoldOut({ menuItemId: latteId, isSoldOut: false });
+    expect((await post(staffOrder("COUNTER"), tokens.CASHIER)).status).toBe(
+      201,
+    );
+  });
+
+  it("refuses only orders with the sold-out choice", async () => {
+    await setSoldOut({ modifierOptionId: oatMilk, isSoldOut: true });
+    const withOat = await post(staffOrder("COUNTER"), tokens.CASHIER);
+    expect(withOat.status).toBe(409);
+    expect((await withOat.json()).error).toBe("Oat milk is sold out");
+
+    const withoutOat = await post(
+      staffOrder("COUNTER", {
+        items: [{ ...latteLine(), modifierOptionIds: [extraShot] }],
+      }),
+      tokens.CASHIER,
+    );
+    expect(withoutOat.status).toBe(201);
+
+    await setSoldOut({ modifierOptionId: oatMilk, isSoldOut: false });
+    expect((await post(staffOrder("COUNTER"), tokens.CASHIER)).status).toBe(
+      201,
+    );
+  });
+
+  it("refuses a cashier (403)", async () => {
+    const res = await setSoldOut(
+      { menuItemId: latteId, isSoldOut: true },
+      tokens.CASHIER,
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("gives a Baner manager 404 for Koregaon Park", async () => {
+    const res = await setSoldOut(
+      { menuItemId: latteId, isSoldOut: true },
+      tokens.CAFE_MANAGER,
+      koregaonPark,
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("gives 404 for an unknown item or choice", async () => {
+    const item = await setSoldOut({ menuItemId: "nope", isSoldOut: true });
+    const choice = await setSoldOut({
+      modifierOptionId: "nope",
+      isSoldOut: true,
+    });
+    expect([item.status, choice.status]).toEqual([404, 404]);
+  });
+
+  it("refuses a request with both an item and a choice (400)", async () => {
+    const res = await setSoldOut({
+      menuItemId: latteId,
+      modifierOptionId: oatMilk,
+      isSoldOut: true,
+    });
+    expect(res.status).toBe(400);
   });
 });
