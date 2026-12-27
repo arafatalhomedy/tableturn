@@ -304,10 +304,18 @@ export interface ParsedRowLog {
   sheet: "ITEMS" | "MODIFIERS";
   sourceRow: number;
   outcome: RowOutcome;
-  reason: string | null;
+  reason: string;
+  rawReference: string;
   beforeValue: string | null;
   afterValue: string | null;
-  details: string | null;
+  details: string;
+}
+
+export interface SheetOutcomeSummary {
+  total: number;
+  loaded: number;
+  corrected: number;
+  left_out: number;
 }
 
 export interface ParsedMenuWorkbook {
@@ -318,10 +326,15 @@ export interface ParsedMenuWorkbook {
   summary: {
     totalItemRows: number;
     totalModifierRows: number;
+    totalRows: number;
     uniqueBaseItems: number;
     loadedCount: number;
     correctedCount: number;
     leftOutCount: number;
+    bySheet: {
+      ITEMS: SheetOutcomeSummary;
+      MODIFIERS: SheetOutcomeSummary;
+    };
   };
 }
 
@@ -606,28 +619,32 @@ export async function parseMenuWorkbookBuffer(data: Buffer): Promise<ParsedMenuW
     const allergensRaw = (row.values.ALLERGENS ?? "").trim();
 
     if (!rawName) {
+      const rawReference = `${code ?? "-"} | (missing name)`;
       rowLogs.push({
         sheet: "ITEMS",
         sourceRow: row.sourceRow,
         outcome: "LEFT_OUT",
         reason: "missing item NAME",
+        rawReference,
         beforeValue: JSON.stringify(row.values),
         afterValue: null,
-        details: "Skipped row without item name",
+        details: `Skipped row without item name || ref:${rawReference}`,
       });
       continue;
     }
 
     const station = normalizeStationType(prepAt);
     if (!station.stationType) {
+      const rawReference = `${code ?? "-"} | ${rawName}`;
       rowLogs.push({
         sheet: "ITEMS",
         sourceRow: row.sourceRow,
         outcome: "LEFT_OUT",
-        reason: station.reason,
+        reason: station.reason ?? `unknown PREP_AT "${prepAt}"`,
+        rawReference,
         beforeValue: prepAt,
         afterValue: null,
-        details: `Unrecognised PREP_AT "${prepAt}" for ${rawName}`,
+        details: `Unrecognised PREP_AT "${prepAt}" for ${rawName} || ref:${rawReference}`,
       });
       continue;
     }
@@ -758,15 +775,20 @@ export async function parseMenuWorkbookBuffer(data: Buffer): Promise<ParsedMenuW
     const blankNotes = prices.filter((p) => !p.isAvailable && p.note).map((p) => p.note!);
     const allDetails = [...correctionNotes, ...auditFlags, ...blankNotes];
     const hasCorrection = correctionNotes.length > 0 || auditFlags.length > 0;
+    const rawReference = `${code ?? "-"} | ${rawName}`;
 
     rowLogs.push({
       sheet: "ITEMS",
       sourceRow: row.sourceRow,
       outcome: hasCorrection ? "CORRECTED" : "LOADED",
-      reason: allDetails.length > 0 ? allDetails.join("; ") : null,
+      reason:
+        allDetails.length > 0
+          ? allDetails.join("; ")
+          : "verified item, station, prices, and allergens loaded without changes",
+      rawReference,
       beforeValue: beforeParts.length > 0 ? beforeParts.join(" | ") : null,
       afterValue: afterParts.length > 0 ? afterParts.join(" | ") : null,
-      details: `${code ?? "-"} | ${baseName} (${size}) -> ${station.stationType}`,
+      details: `${code ?? "-"} | ${baseName} (${size}) -> ${station.stationType} || ref:${rawReference}`,
     });
   }
 
@@ -799,6 +821,7 @@ export async function parseMenuWorkbookBuffer(data: Buffer): Promise<ParsedMenuW
     const rawOption = (row.values.OPTION ?? "").trim();
     const rawPrice = (row.values.PRICE ?? "").trim();
 
+    const rawReference = `${itemCode || "-"} | ${itemName || "-"} | ${rawGroup} | ${rawOption}`;
     const parentKey = itemKeyByCodeAndName.get(
       `${itemCode.toLowerCase()}::${itemName.toLowerCase()}`,
     );
@@ -808,9 +831,10 @@ export async function parseMenuWorkbookBuffer(data: Buffer): Promise<ParsedMenuW
         sourceRow: row.sourceRow,
         outcome: "LEFT_OUT",
         reason: `orphan modifier row (${itemCode}, ${itemName}) not found in ITEMS`,
+        rawReference,
         beforeValue: `${itemCode} | ${itemName} | ${rawGroup} | ${rawOption}`,
         afterValue: null,
-        details: "Orphan modifier row",
+        details: `Orphan modifier row || ref:${rawReference}`,
       });
       continue;
     }
@@ -822,9 +846,10 @@ export async function parseMenuWorkbookBuffer(data: Buffer): Promise<ParsedMenuW
         sourceRow: row.sourceRow,
         outcome: "LEFT_OUT",
         reason: `unknown modifier group "${rawGroup}"`,
+        rawReference,
         beforeValue: rawGroup,
         afterValue: null,
-        details: `${itemCode} | ${itemName}`,
+        details: `${itemCode} | ${itemName} || ref:${rawReference}`,
       });
       continue;
     }
@@ -836,9 +861,10 @@ export async function parseMenuWorkbookBuffer(data: Buffer): Promise<ParsedMenuW
         sourceRow: row.sourceRow,
         outcome: "LEFT_OUT",
         reason: `unknown modifier option "${rawOption}" for group ${groupName}`,
+        rawReference,
         beforeValue: `${rawGroup} | ${rawOption}`,
         afterValue: null,
-        details: `${itemCode} | ${itemName}`,
+        details: `${itemCode} | ${itemName} || ref:${rawReference}`,
       });
       continue;
     }
@@ -866,12 +892,15 @@ export async function parseMenuWorkbookBuffer(data: Buffer): Promise<ParsedMenuW
       sheet: "MODIFIERS",
       sourceRow: row.sourceRow,
       outcome: changed ? "CORRECTED" : "LOADED",
-      reason: changed ? reasons.join("; ") : null,
+      reason: changed
+        ? reasons.join("; ")
+        : "verified group, canonical option, and standard price loaded without changes",
+      rawReference,
       beforeValue: changed ? `${rawGroup} | ${rawOption} | Rs ${rawPrice}` : null,
       afterValue: changed
         ? `${groupName} | ${canonicalSpec.name} | Rs ${canonicalRupees}`
         : null,
-      details: `${itemCode} | ${itemName} -> ${groupName}:${canonicalSpec.name}`,
+      details: `${itemCode} | ${itemName} -> ${groupName}:${canonicalSpec.name} || ref:${rawReference}`,
     });
   }
 
@@ -891,6 +920,9 @@ export async function parseMenuWorkbookBuffer(data: Buffer): Promise<ParsedMenuW
     ),
   }));
 
+  const itemRowLogs = rowLogs.filter((r) => r.sheet === "ITEMS");
+  const modRowLogs = rowLogs.filter((r) => r.sheet === "MODIFIERS");
+
   const loadedCount = rowLogs.filter((r) => r.outcome === "LOADED").length;
   const correctedCount = rowLogs.filter((r) => r.outcome === "CORRECTED").length;
   const leftOutCount = rowLogs.filter((r) => r.outcome === "LEFT_OUT").length;
@@ -905,10 +937,25 @@ export async function parseMenuWorkbookBuffer(data: Buffer): Promise<ParsedMenuW
     summary: {
       totalItemRows: rawItems.length,
       totalModifierRows: rawModifiers.length,
+      totalRows: rowLogs.length,
       uniqueBaseItems: items.length,
       loadedCount,
       correctedCount,
       leftOutCount,
+      bySheet: {
+        ITEMS: {
+          total: itemRowLogs.length,
+          loaded: itemRowLogs.filter((r) => r.outcome === "LOADED").length,
+          corrected: itemRowLogs.filter((r) => r.outcome === "CORRECTED").length,
+          left_out: itemRowLogs.filter((r) => r.outcome === "LEFT_OUT").length,
+        },
+        MODIFIERS: {
+          total: modRowLogs.length,
+          loaded: modRowLogs.filter((r) => r.outcome === "LOADED").length,
+          corrected: modRowLogs.filter((r) => r.outcome === "CORRECTED").length,
+          left_out: modRowLogs.filter((r) => r.outcome === "LEFT_OUT").length,
+        },
+      },
     },
   };
 }

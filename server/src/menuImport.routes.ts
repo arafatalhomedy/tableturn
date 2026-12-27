@@ -74,6 +74,7 @@ menuImportRouter.post(
     return res.status(202).json({
       jobId: job.id,
       status: job.status,
+      displayStatus: "QUEUED",
       fileName: job.fileName,
     });
   },

@@ -1,3 +1,4 @@
+import type { ImportJobStatus, MenuImportRow } from "@prisma/client";
 import { prisma } from "./db.js";
 import {
   MODIFIER_GROUP_SPECS,
@@ -11,6 +12,7 @@ export interface RunMenuImportInput {
   fileName: string;
   buffer: Buffer;
   existingJobId?: string;
+  logPerRow?: boolean;
 }
 
 export interface RunMenuImportResult {
@@ -18,9 +20,33 @@ export interface RunMenuImportResult {
   parsed: ParsedMenuWorkbook;
 }
 
+const HAPPY_HOUR_OUTLET_CODES = new Set(["BAN", "KOT", "VMN", "AUN"]);
+const REF_DELIMITER = " || ref:";
+
+function mapDisplayStatus(status: ImportJobStatus): string {
+  if (status === "RUNNING") return "PROCESSING";
+  if (status === "DONE") return "COMPLETED";
+  return status;
+}
+
+function splitDetailsAndRef(row: Pick<MenuImportRow, "details" | "beforeValue" | "sheet" | "sourceRow">) {
+  const rawDetails = row.details ?? "";
+  const markerIdx = rawDetails.indexOf(REF_DELIMITER);
+  if (markerIdx !== -1) {
+    return {
+      details: rawDetails.slice(0, markerIdx),
+      rawReference: rawDetails.slice(markerIdx + REF_DELIMITER.length),
+    };
+  }
+  return {
+    details: rawDetails || null,
+    rawReference: row.beforeValue ?? (rawDetails || `${row.sheet}#${row.sourceRow}`),
+  };
+}
+
 /**
  * Persists a parsed workbook idempotently into PostgreSQL for one tenant company.
- * Safe to invoke both from the BullMQ worker and from CLI/seed scripts.
+ * Safe to invoke both from the BullMQ worker (with retries) and from CLI/seed scripts.
  */
 export async function runMenuImport(input: RunMenuImportInput): Promise<RunMenuImportResult> {
   const job = input.existingJobId
@@ -50,6 +76,12 @@ export async function runMenuImport(input: RunMenuImportInput): Promise<RunMenuI
       select: { id: true, code: true },
     });
     const outletsByCode = new Map(outlets.map((o) => [o.code.toUpperCase(), o.id]));
+
+    const existingItems = await prisma.menuItem.findMany({
+      where: { companyId: input.companyId },
+      select: { canonicalKey: true, isActive: true, deactivatedAt: true },
+    });
+    const existingItemMap = new Map(existingItems.map((i) => [i.canonicalKey, i]));
 
     await prisma.$transaction(
       async (tx) => {
@@ -82,10 +114,11 @@ export async function runMenuImport(input: RunMenuImportInput): Promise<RunMenuI
           groupIdByName.set(groupSpec.name, dbGroup.id);
         }
 
+        const optionIdByCanonicalKey = new Map<string, string>();
         for (const optSpec of parsed.modifierOptions) {
           const groupId = groupIdByName.get(optSpec.group);
           if (!groupId) continue;
-          await tx.modifierOption.upsert({
+          const dbOption = await tx.modifierOption.upsert({
             where: {
               groupId_name: {
                 groupId,
@@ -112,10 +145,18 @@ export async function runMenuImport(input: RunMenuImportInput): Promise<RunMenuI
               deactivatedAt: null,
             },
           });
+          optionIdByCanonicalKey.set(optSpec.canonicalKey, dbOption.id);
         }
 
         const now = new Date();
         for (const item of parsed.items) {
+          const prev = existingItemMap.get(item.canonicalKey);
+          const itemDeactivatedAt = item.isActive
+            ? null
+            : prev && !prev.isActive && prev.deactivatedAt
+              ? prev.deactivatedAt
+              : now;
+
           const dbItem = await tx.menuItem.upsert({
             where: {
               companyId_canonicalKey: {
@@ -135,7 +176,7 @@ export async function runMenuImport(input: RunMenuImportInput): Promise<RunMenuI
               seasonalFrom: item.seasonalFrom,
               seasonalTo: item.seasonalTo,
               isActive: item.isActive,
-              deactivatedAt: item.isActive ? null : now,
+              deactivatedAt: itemDeactivatedAt,
             },
             update: {
               itemCode: item.itemCode,
@@ -147,7 +188,7 @@ export async function runMenuImport(input: RunMenuImportInput): Promise<RunMenuI
               seasonalFrom: item.seasonalFrom,
               seasonalTo: item.seasonalTo,
               isActive: item.isActive,
-              deactivatedAt: item.isActive ? null : now,
+              deactivatedAt: itemDeactivatedAt,
             },
           });
 
@@ -178,6 +219,7 @@ export async function runMenuImport(input: RunMenuImportInput): Promise<RunMenuI
               const outletId = outletsByCode.get(price.outletCode);
               if (!outletId) continue;
 
+              // Note: update omits runtime stock flags (isSoldOut, stockLimit) so live cafe toggles stay intact
               await tx.outletItemPrice.upsert({
                 where: {
                   outletId_sizeId: {
@@ -233,7 +275,6 @@ export async function runMenuImport(input: RunMenuImportInput): Promise<RunMenuI
             });
           }
 
-          // Soft-deactivate any detached modifier groups on re-import
           await tx.itemModifierGroup.updateMany({
             where: {
               companyId: input.companyId,
@@ -245,6 +286,69 @@ export async function runMenuImport(input: RunMenuImportInput): Promise<RunMenuI
               isActive: false,
               deactivatedAt: now,
             },
+          });
+        }
+
+        // Idempotently ensure Happy Hour TimedPriceRules (D8, D33: BAN/KOT/VMN/AUN; KP excluded)
+        for (const [code, outletId] of outletsByCode.entries()) {
+          if (!HAPPY_HOUR_OUTLET_CODES.has(code)) continue;
+          const existingRule = await tx.timedPriceRule.findFirst({
+            where: { companyId: input.companyId, outletId, name: "Happy Hour" },
+            select: { id: true },
+          });
+          if (!existingRule) {
+            await tx.timedPriceRule.create({
+              data: {
+                companyId: input.companyId,
+                outletId,
+                name: "Happy Hour",
+                discountPct: 20,
+                startHour: 16,
+                startMinute: 0,
+                endHour: 19,
+                endMinute: 0,
+                daysOfWeek: [1, 2, 3, 4, 5],
+                isActive: true,
+              },
+            });
+          }
+        }
+
+        // Idempotently ensure Aundh Monday switch-off rule for Oat Milk & Almond Milk (D15)
+        const aundhId = outletsByCode.get("AUN");
+        if (aundhId) {
+          for (const key of ["oat-milk", "almond-milk"]) {
+            const optId = optionIdByCanonicalKey.get(key);
+            if (!optId) continue;
+            await tx.outletModifierAvailability.upsert({
+              where: {
+                outletId_modifierOptionId: {
+                  outletId: aundhId,
+                  modifierOptionId: optId,
+                },
+              },
+              create: {
+                companyId: input.companyId,
+                outletId: aundhId,
+                modifierOptionId: optId,
+                isAvailable: true,
+                isSoldOut: false,
+                unavailableDaysOfWeek: [1],
+                isActive: true,
+              },
+              update: {
+                unavailableDaysOfWeek: [1],
+                isActive: true,
+                deactivatedAt: null,
+              },
+            });
+          }
+        }
+
+        // Guard against duplicate audit rows if BullMQ retries a failed jobId
+        if (input.existingJobId) {
+          await tx.menuImportRow.deleteMany({
+            where: { companyId: input.companyId, jobId: job.id },
           });
         }
 
@@ -279,6 +383,14 @@ export async function runMenuImport(input: RunMenuImportInput): Promise<RunMenuI
       { maxWait: 15000, timeout: 120000 },
     );
 
+    if (input.logPerRow) {
+      for (const row of parsed.rowLogs) {
+        console.log(
+          `[menu-import] job=${job.id} sheet=${row.sheet} row=${row.sourceRow} status=${row.outcome.toLowerCase()} reason=${JSON.stringify(row.reason)}`,
+        );
+      }
+    }
+
     return { jobId: job.id, parsed };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown import error";
@@ -309,34 +421,61 @@ export async function getMenuImportReport(companyId: string, jobId: string) {
   const itemsRows = job.rows.filter((r) => r.sheet === "ITEMS");
   const modifierRows = job.rows.filter((r) => r.sheet === "MODIFIERS");
 
+  const summarize = (list: typeof job.rows) => ({
+    total: list.length,
+    loaded: list.filter((r) => r.outcome === "LOADED").length,
+    corrected: list.filter((r) => r.outcome === "CORRECTED").length,
+    left_out: list.filter((r) => r.outcome === "LEFT_OUT").length,
+  });
+
   return {
     id: job.id,
+    jobId: job.id,
     fileName: job.fileName,
     uploadedByUserId: job.uploadedByUserId,
     status: job.status,
+    displayStatus: mapDisplayStatus(job.status),
+    createdAt: job.startedAt,
     startedAt: job.startedAt,
+    completedAt: job.finishedAt,
     finishedAt: job.finishedAt,
     errorMessage: job.errorMessage,
     counts: {
+      totalRows: job.rows.length,
+      itemsTotal: itemsRows.length,
+      modifiersTotal: modifierRows.length,
+      loaded: job.loadedCount,
+      corrected: job.correctedCount,
+      left_out: job.leftOutCount,
+      bySheet: {
+        ITEMS: summarize(itemsRows),
+        MODIFIERS: summarize(modifierRows),
+      },
+      // Backward-compatible Week 2 fields
       loadedCount: job.loadedCount,
       correctedCount: job.correctedCount,
       leftOutCount: job.leftOutCount,
-      totalRows: job.rows.length,
       itemsSheetRows: itemsRows.length,
       modifiersSheetRows: modifierRows.length,
     },
-    rows: job.rows.map((r) => ({
-      id: r.id,
-      sheetName: r.sheet,
-      sheet: r.sheet,
-      rowNumber: r.sourceRow,
-      sourceRow: r.sourceRow,
-      action: r.outcome,
-      outcome: r.outcome,
-      reason: r.reason,
-      beforeValue: r.beforeValue,
-      afterValue: r.afterValue,
-      details: r.details,
-    })),
+    rows: job.rows.map((r) => {
+      const parsedDetails = splitDetailsAndRef(r);
+      const lowerStatus = r.outcome.toLowerCase() as "loaded" | "corrected" | "left_out";
+      return {
+        id: r.id,
+        sheet: r.sheet,
+        sheetName: r.sheet,
+        rowNumber: r.sourceRow,
+        sourceRow: r.sourceRow,
+        status: lowerStatus,
+        action: r.outcome,
+        outcome: r.outcome,
+        reason: r.reason && r.reason.trim() !== "" ? r.reason : "loaded",
+        rawReference: parsedDetails.rawReference,
+        beforeValue: r.beforeValue,
+        afterValue: r.afterValue,
+        details: parsedDetails.details,
+      };
+    }),
   };
 }
