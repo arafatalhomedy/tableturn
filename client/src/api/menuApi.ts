@@ -180,25 +180,50 @@ export interface MenuItemDetail {
   };
 }
 
+export interface SheetOutcomeCounts {
+  total: number;
+  loaded: number;
+  corrected: number;
+  left_out: number;
+}
+
 export interface ImportReportResponse {
   id: string;
+  jobId: string;
   fileName: string;
   status: "QUEUED" | "RUNNING" | "DONE" | "FAILED";
+  displayStatus: string;
+  createdAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  finishedAt: string | null;
   errorMessage: string | null;
   counts: {
+    totalRows: number;
+    itemsTotal: number;
+    modifiersTotal: number;
+    loaded: number;
+    corrected: number;
+    left_out: number;
+    bySheet: {
+      ITEMS: SheetOutcomeCounts;
+      MODIFIERS: SheetOutcomeCounts;
+    };
     loadedCount: number;
     correctedCount: number;
     leftOutCount: number;
-    totalRows: number;
     itemsSheetRows: number;
     modifiersSheetRows: number;
   };
   rows: Array<{
     id: string;
+    sheet: "ITEMS" | "MODIFIERS";
     sheetName: "ITEMS" | "MODIFIERS";
     rowNumber: number;
+    status: "loaded" | "corrected" | "left_out";
     action: "LOADED" | "CORRECTED" | "LEFT_OUT";
-    reason: string | null;
+    reason: string;
+    rawReference: string;
     beforeValue: string | null;
     afterValue: string | null;
     details: string | null;
@@ -263,10 +288,10 @@ export async function fetchMenuItemDetail(
 export async function uploadMenuWorkbook(
   token: string,
   file: File,
-): Promise<{ jobId: string; status: string; fileName: string }> {
+): Promise<{ jobId: string; status: string; displayStatus?: string; fileName: string }> {
   const form = new FormData();
   form.append("file", file);
-  return apiJson<{ jobId: string; status: string; fileName: string }>(
+  return apiJson<{ jobId: string; status: string; displayStatus?: string; fileName: string }>(
     "/api/v1/imports/menu",
     token,
     {
