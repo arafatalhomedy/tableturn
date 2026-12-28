@@ -56,6 +56,30 @@ function startOfIstDay(now: Date): Date {
   ist.setUTCHours(0, 0, 0, 0);
   return new Date(ist.getTime() - IST_OFFSET_MS);
 }
+
+function istDate(now: Date): string {
+  return new Date(now.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+// D53: one update checks and counts together, so two orders at the same moment cannot
+// both take the last one. The second waits for the first, then changes no row.
+async function takeStock(
+  tx: Prisma.TransactionClient,
+  priceId: string,
+  quantity: number,
+  today: string,
+): Promise<boolean> {
+  const changed = await tx.$executeRaw`
+    UPDATE "OutletItemPrice"
+    SET "soldToday" = CASE WHEN "soldDateIst" = ${today} THEN "soldToday" ELSE 0 END + ${quantity},
+        "soldDateIst" = ${today}
+    WHERE "id" = ${priceId}
+      AND NOT "isSoldOut"
+      AND ("stockLimit" IS NULL
+        OR CASE WHEN "soldDateIst" = ${today} THEN "soldToday" ELSE 0 END + ${quantity} <= "stockLimit")`;
+  return changed === 1;
+}
+
 async function loadHappyHour(
   tx: Prisma.TransactionClient,
   companyId: string,
@@ -160,9 +184,7 @@ export async function createOrder(req: Request, res: Response) {
         if (!size || !size.item.isActive || !price) {
           throw new HttpError(400, "Item not sold at this cafe");
         }
-        if (price.isSoldOut) {
-          throw new HttpError(409, `${size.item.name} is sold out`);
-        }
+
         const chosen = input.modifierOptionIds.map((id) => {
           const option = options.find((o) => o.id === id);
           const attached = links.some(
@@ -193,7 +215,24 @@ export async function createOrder(req: Request, res: Response) {
         now,
       );
 
-      // 4. Daily token number per cafe, one order at a time per cafe
+      // 4. Take the stock. Lines for the same size are added up; always in the same
+      // order, so two orders can never block each other (deadlock).
+      const wanted = new Map<string, { name: string; quantity: number }>();
+      for (const l of lines) {
+        const before = wanted.get(l.price.id)?.quantity ?? 0;
+        wanted.set(l.price.id, {
+          name: l.size.item.name,
+          quantity: before + l.input.quantity,
+        });
+      }
+      for (const [priceId, { name, quantity }] of [...wanted].sort(
+        ([a], [b]) => (a < b ? -1 : 1),
+      )) {
+        if (!(await takeStock(tx, priceId, quantity, istDate(now))))
+          throw new HttpError(409, `Not enough ${name} left today`);
+      }
+
+      // 5. Daily token number per cafe, one order at a time per cafe
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${outletId}))`;
       const todayCount = await tx.order.count({
         where: { outletId, createdAt: { gte: startOfIstDay(now) } },

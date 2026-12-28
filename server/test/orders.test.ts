@@ -514,3 +514,63 @@ describe("PATCH /api/v1/outlets/:id/availability (sold out, D53)", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("Daily limit (D53)", () => {
+  // Sets the limit and forgets earlier sales, so every test starts the same way
+  function setLimit(stockLimit: number | null) {
+    return prisma.outletItemPrice.updateMany({
+      where: { outletId: baner, sizeId: largeLatte },
+      data: { stockLimit, soldToday: 0, soldDateIst: null },
+    });
+  }
+  // No choices: a locked choice makes the orders wait in line, which would hide the race
+  const plainLatte = (quantity = 1) => ({ itemSizeId: largeLatte, quantity });
+  const counterOrder = (quantity = 1) =>
+    post(
+      staffOrder("COUNTER", { items: [plainLatte(quantity)] }),
+      tokens.CASHIER,
+    );
+  const qrOrder = () =>
+    post({
+      channel: "TABLE_QR",
+      qrToken,
+      guestFirstName: "Asha",
+      items: [plainLatte()],
+    });
+
+  afterAll(() => setLimit(null));
+
+  it("accepts only one of two orders sent at the same moment for the last item", async () => {
+    // Repeated, because a race can pass once by luck
+    for (let round = 0; round < 20; round++) {
+      await setLimit(1);
+      const [counter, qr] = await Promise.all([counterOrder(), qrOrder()]);
+      expect([counter.status, qr.status].sort()).toEqual([201, 409]);
+    }
+  });
+
+  it("refuses more than what is left and does not count the refused order", async () => {
+    await setLimit(3);
+    expect((await counterOrder(2)).status).toBe(201);
+    expect((await counterOrder(2)).status).toBe(409);
+    expect((await counterOrder(1)).status).toBe(201);
+  });
+
+  it("adds up two lines for the same item", async () => {
+    await setLimit(1);
+    const res = await post(
+      staffOrder("COUNTER", { items: [plainLatte(), plainLatte()] }),
+      tokens.CASHIER,
+    );
+    expect(res.status).toBe(409);
+  });
+
+  it("starts again from zero on a new day", async () => {
+    await prisma.outletItemPrice.updateMany({
+      where: { outletId: baner, sizeId: largeLatte },
+      data: { stockLimit: 1, soldToday: 1, soldDateIst: "2026-01-01" },
+    });
+    expect((await counterOrder()).status).toBe(201);
+    expect((await counterOrder()).status).toBe(409);
+  });
+});
