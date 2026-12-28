@@ -75,6 +75,29 @@ export async function login(req: Request, res: Response) {
   });
 }
 
+// Used by the API (requireAuth) and by live screens (socketServer.ts)
+export async function verifyToken(token: string): Promise<AuthClaims | null> {
+  let claims: AuthClaims;
+  try {
+    claims = jwt.verify(token, config.jwtSecret) as AuthClaims;
+  } catch {
+    return null;
+  }
+
+  const user = await prisma.user.findUnique({ where: { id: claims.userId } });
+  if (!user || !user.isActive || user.tokenVersion !== claims.tokenVersion) {
+    return null;
+  }
+
+  return {
+    userId: user.id,
+    companyId: user.companyId,
+    outletId: user.outletId,
+    role: user.role,
+    tokenVersion: user.tokenVersion,
+  };
+}
+
 export async function requireAuth(
   req: Request,
   res: Response,
@@ -83,25 +106,9 @@ export async function requireAuth(
   const header = req.headers.authorization ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
 
-  let claims: AuthClaims;
-  try {
-    claims = jwt.verify(token, config.jwtSecret) as AuthClaims;
-  } catch {
-    return res.status(401).json({ error: "Not logged in" });
-  }
+  const auth = await verifyToken(token);
+  if (!auth) return res.status(401).json({ error: "Not logged in" });
 
-  const user = await prisma.user.findUnique({ where: { id: claims.userId } });
-  if (!user || !user.isActive || user.tokenVersion !== claims.tokenVersion) {
-    return res.status(401).json({ error: "Not logged in" });
-  }
-
-  res.locals.auth = {
-    userId: user.id,
-    companyId: user.companyId,
-    outletId: user.outletId,
-    role: user.role,
-    tokenVersion: user.tokenVersion,
-  } satisfies AuthClaims;
-
+  res.locals.auth = auth;
   return next();
 }
