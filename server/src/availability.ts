@@ -3,6 +3,22 @@ import { z } from "zod";
 import type { AuthClaims } from "./auth.js";
 import { prisma } from "./db.js";
 import { canUseOutlet } from "./rbac.js";
+import { sendToOutlet } from "./socketServer.js";
+
+type AvailabilityChange = { isSoldOut: boolean } & (
+  | { menuItemId: string }
+  | { itemSizeId: string }
+  | { modifierOptionId: string }
+);
+
+// Tells every till, kitchen screen and table-QR guest of one cafe at once (Section 8)
+export function sendAvailability(
+  companyId: string,
+  outletId: string,
+  change: AvailabilityChange,
+) {
+  sendToOutlet(companyId, outletId, "menu:availability_updated", change);
+}
 
 // R25: sold out by cafe, for a whole item (all its sizes) or for one choice.
 const AvailabilityBody = z.union([
@@ -59,5 +75,6 @@ export async function setAvailability(req: Request, res: Response) {
     });
   }
 
+  sendAvailability(companyId, outlet.id, body);
   return res.json({ outletId: outlet.id, ...body });
 }

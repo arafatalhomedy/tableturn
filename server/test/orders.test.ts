@@ -3,8 +3,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import bcrypt from "bcrypt";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
+import { io, type Socket } from "socket.io-client";
 import { app } from "../src/app.js";
 import { prisma } from "../src/db.js";
+import { startSocketServer } from "../src/socketServer.js";
 
 const suffix = `ord-${Date.now()}`;
 const password = "test-password-123";
@@ -37,6 +39,29 @@ function post(body: unknown, token?: string) {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
+  });
+}
+
+function setSoldOut(
+  body: unknown,
+  token = tokens.CAFE_MANAGER,
+  outletId = baner,
+) {
+  return fetch(`${baseUrl}/api/v1/outlets/${outletId}/availability`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+// Sets the limit and forgets earlier sales, so every test starts the same way
+function setLimit(stockLimit: number | null) {
+  return prisma.outletItemPrice.updateMany({
+    where: { outletId: baner, sizeId: largeLatte },
+    data: { stockLimit, soldToday: 0, soldDateIst: null },
   });
 }
 
@@ -160,6 +185,7 @@ beforeAll(async () => {
   }
 
   server = app.listen(0);
+  startSocketServer(server);
   baseUrl = `http://localhost:${(server.address() as AddressInfo).port}`;
   tokens.CASHIER = await login(`cashier-${suffix}@test.local`);
   tokens.VIEWER = await login(`viewer-${suffix}@test.local`);
@@ -424,20 +450,6 @@ describe("POST /api/v1/orders/:id/status (design Section 6.2)", () => {
 });
 
 describe("PATCH /api/v1/outlets/:id/availability (sold out, D53)", () => {
-  function setSoldOut(
-    body: unknown,
-    token = tokens.CAFE_MANAGER,
-    outletId = baner,
-  ) {
-    return fetch(`${baseUrl}/api/v1/outlets/${outletId}/availability`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(body),
-    });
-  }
   const qrOrder = () => ({
     channel: "TABLE_QR",
     qrToken,
@@ -516,13 +528,6 @@ describe("PATCH /api/v1/outlets/:id/availability (sold out, D53)", () => {
 });
 
 describe("Daily limit (D53)", () => {
-  // Sets the limit and forgets earlier sales, so every test starts the same way
-  function setLimit(stockLimit: number | null) {
-    return prisma.outletItemPrice.updateMany({
-      where: { outletId: baner, sizeId: largeLatte },
-      data: { stockLimit, soldToday: 0, soldDateIst: null },
-    });
-  }
   // No choices: a locked choice makes the orders wait in line, which would hide the race
   const plainLatte = (quantity = 1) => ({ itemSizeId: largeLatte, quantity });
   const counterOrder = (quantity = 1) =>
@@ -572,5 +577,62 @@ describe("Daily limit (D53)", () => {
     });
     expect((await counterOrder()).status).toBe(201);
     expect((await counterOrder()).status).toBe(409);
+  });
+});
+
+describe("Live sold-out message (Section 8, D55)", () => {
+  const screens: Socket[] = [];
+
+  // Opens a screen and collects every sold-out message it gets
+  async function openScreen(auth: Record<string, unknown>) {
+    const socket = io(baseUrl, { auth, forceNew: true, reconnection: false });
+    screens.push(socket);
+    const messages: unknown[] = [];
+    socket.on("menu:availability_updated", (m) => messages.push(m));
+    await new Promise<void>((resolve, reject) => {
+      socket.on("connect", resolve);
+      socket.on("connect_error", reject);
+    });
+    return messages;
+  }
+
+  afterAll(async () => {
+    for (const s of screens) s.disconnect();
+    await setLimit(null);
+  });
+
+  it("reaches every screen of the cafe, and no other cafe", async () => {
+    const till = await openScreen({ token: tokens.CASHIER, outletId: baner });
+    const kitchen = await openScreen({
+      token: tokens.CAFE_MANAGER,
+      outletId: baner,
+    });
+    const guest = await openScreen({ qrToken });
+    // A Viewer may open any cafe (Section 2.2), so this screen is at Koregaon Park
+    const otherCafe = await openScreen({
+      token: tokens.VIEWER,
+      outletId: koregaonPark,
+    });
+
+    const off = { menuItemId: latteId, isSoldOut: true };
+    const on = { menuItemId: latteId, isSoldOut: false };
+    await setSoldOut(off);
+    await setSoldOut(on);
+
+    for (const messages of [till, kitchen, guest]) {
+      await expect.poll(() => messages, { timeout: 2000 }).toEqual([off, on]);
+    }
+    expect(otherCafe).toEqual([]);
+  });
+
+  it("tells the screens when the last one is sold", async () => {
+    const till = await openScreen({ token: tokens.CASHIER, outletId: baner });
+    await setLimit(2);
+    const order = () => post(staffOrder("COUNTER"), tokens.CASHIER);
+    expect((await order()).status).toBe(201);
+    expect((await order()).status).toBe(201);
+    await expect
+      .poll(() => till, { timeout: 2000 })
+      .toEqual([{ itemSizeId: largeLatte, isSoldOut: true }]);
   });
 });

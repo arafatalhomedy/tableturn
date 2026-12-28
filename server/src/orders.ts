@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import type { OrderStatus, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireAuth, type AuthClaims } from "./auth.js";
+import { sendAvailability } from "./availability.js";
 import { prisma } from "./db.js";
 import { can, canUseOutlet, requirePermission } from "./rbac.js";
 import { priceOrder, type HappyHourRule } from "./pricing.js";
@@ -62,22 +63,26 @@ function istDate(now: Date): string {
 }
 
 // D53: one update checks and counts together, so two orders at the same moment cannot
-// both take the last one. The second waits for the first, then changes no row.
+// both take the last one. The second waits for the first, then changes no row (null).
 async function takeStock(
   tx: Prisma.TransactionClient,
   priceId: string,
   quantity: number,
   today: string,
-): Promise<boolean> {
-  const changed = await tx.$executeRaw`
+): Promise<{ itemSizeId: string; isLastOne: boolean } | null> {
+  const [row] = await tx.$queryRaw<
+    { itemSizeId: string; isLastOne: boolean }[]
+  >`
     UPDATE "OutletItemPrice"
     SET "soldToday" = CASE WHEN "soldDateIst" = ${today} THEN "soldToday" ELSE 0 END + ${quantity},
         "soldDateIst" = ${today}
     WHERE "id" = ${priceId}
       AND NOT "isSoldOut"
       AND ("stockLimit" IS NULL
-        OR CASE WHEN "soldDateIst" = ${today} THEN "soldToday" ELSE 0 END + ${quantity} <= "stockLimit")`;
-  return changed === 1;
+        OR CASE WHEN "soldDateIst" = ${today} THEN "soldToday" ELSE 0 END + ${quantity} <= "stockLimit")
+    RETURNING "sizeId" AS "itemSizeId",
+      COALESCE("soldToday" >= "stockLimit", false) AS "isLastOne"`;
+  return row ?? null;
 }
 
 async function loadHappyHour(
@@ -107,6 +112,7 @@ export async function createOrder(req: Request, res: Response) {
   }
   const body = parsed.data;
 
+  const nowSoldOut: string[] = [];
   try {
     const order = await prisma.$transaction(async (tx) => {
       // 1. Work out company, cafe and table for this channel
@@ -228,8 +234,9 @@ export async function createOrder(req: Request, res: Response) {
       for (const [priceId, { name, quantity }] of [...wanted].sort(
         ([a], [b]) => (a < b ? -1 : 1),
       )) {
-        if (!(await takeStock(tx, priceId, quantity, istDate(now))))
-          throw new HttpError(409, `Not enough ${name} left today`);
+        const taken = await takeStock(tx, priceId, quantity, istDate(now));
+        if (!taken) throw new HttpError(409, `Not enough ${name} left today`);
+        if (taken.isLastOne) nowSoldOut.push(taken.itemSizeId);
       }
 
       // 5. Daily token number per cafe, one order at a time per cafe
@@ -280,6 +287,13 @@ export async function createOrder(req: Request, res: Response) {
       });
     });
 
+    // Only after the order is saved, so screens never show a change that was undone
+    for (const itemSizeId of nowSoldOut) {
+      sendAvailability(order.companyId, order.outletId, {
+        itemSizeId,
+        isSoldOut: true,
+      });
+    }
     return res.status(201).json(order);
   } catch (err) {
     if (err instanceof HttpError) {
