@@ -9,8 +9,11 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { app } from "../src/app.js";
 import { prisma } from "../src/db.js";
-import { runMenuImport } from "../src/menuImport.service.js";
-import { closeMenuImportQueue, startMenuImportWorker } from "../src/menuImport.worker.js";
+import {
+  closeMenuImportQueue,
+  getMenuImportQueue,
+  startMenuImportWorker,
+} from "../src/menuImport.worker.js";
 import type { Worker } from "bullmq";
 
 const suffix = `impint-${Date.now()}`;
@@ -23,12 +26,13 @@ let otherCompanyId: string;
 let adminToken: string;
 let cashierToken: string;
 let otherAdminToken: string;
-let adminUserId: string;
+
+const realWorkbookPath = path.join(os.homedir(), "Downloads", "KC_ITEMS_MODIFIERS_10DEC.xlsx");
+const hasRealWorkbook = fs.existsSync(realWorkbookPath);
 
 async function buildSampleMenuBuffer(): Promise<Buffer> {
-  const realPath = path.join(os.homedir(), "Downloads", "KC_ITEMS_MODIFIERS_10DEC.xlsx");
-  if (fs.existsSync(realPath)) {
-    return fs.readFileSync(realPath);
+  if (hasRealWorkbook) {
+    return fs.readFileSync(realWorkbookPath);
   }
   const wb = new ExcelJS.Workbook();
   const items = wb.addWorksheet("ITEMS");
@@ -48,9 +52,35 @@ async function buildSampleMenuBuffer(): Promise<Buffer> {
   ]);
   items.addRow(["KC275", "Cortado", "Coffee", 231, 200, "Rs 200", "", 200, "Bar", "50%", "Y", ""]);
   items.addRow(["KC204", "Caramel Latte Regular", "Beverage", 280, 260, 260, 260, 260, "bar", "", "Y", ""]);
-  items.addRow(["KC225", "Caramel Latte Large", "Cold Coffee", 320, "300+GST", 315, 300, 300, "Barista", "HH", "Y", "Contains milk"]);
+  items.addRow([
+    "KC225",
+    "Caramel Latte Large",
+    "Cold Coffee",
+    320,
+    "300+GST",
+    315,
+    300,
+    300,
+    "Barista",
+    "HH",
+    "Y",
+    "Contains milk",
+  ]);
   items.addRow(["KC297", "Mushroom Melt", "Food", 300, 280, 294, 280, 280, "Kitchen", "", "Y", "Nuts"]);
-  items.addRow(["KC278", "Butter Croissant", "Bakery", 180, 160, 168, 168, 168, "Bakery Display", "", "Y", "Egg"]);
+  items.addRow([
+    "KC278",
+    "Butter Croissant",
+    "Bakery",
+    180,
+    160,
+    168,
+    168,
+    168,
+    "Bakery Display",
+    "",
+    "Y",
+    "Egg",
+  ]);
   items.addRow(["KC335", "Gingerbread Latte", "Seasonal", 310, 290, 290, 290, 304, "Bar", "N", "N", ""]);
   items.addRow(["KC332", "Pumpkin Spice Latte", "Seasonal", 310, 290, 290, 290, 290, "Bar", "N", "N", ""]);
   items.addRow(["KC336", "Mango Cold Brew", "Seasonal", "300+GST", 280, 280, 294, 280, "Bar", "N", "Y", ""]);
@@ -61,6 +91,78 @@ async function buildSampleMenuBuffer(): Promise<Buffer> {
   mods.addRow(["KC225", "Caramel Latte Large", "Milk options", "Almond milk", 80]);
   mods.addRow(["KC275", "Cortado", "MILK", "Oat milk", 50]);
   return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+async function uploadImportFile(token: string, buffer: Buffer, fileName = "KC_ITEMS_MODIFIERS_10DEC.xlsx") {
+  const form = new FormData();
+  form.append(
+    "file",
+    new Blob([new Uint8Array(buffer)], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }),
+    fileName,
+  );
+  return fetch(`${baseUrl}/api/v1/imports/menu`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+}
+
+interface ReportPayload {
+  jobId: string;
+  status: string;
+  displayStatus: string;
+  errorMessage: string | null;
+  counts: {
+    totalRows: number;
+    itemsTotal: number;
+    modifiersTotal: number;
+    loaded: number;
+    corrected: number;
+    left_out: number;
+    bySheet: {
+      ITEMS: { total: number; loaded: number; corrected: number; left_out: number };
+      MODIFIERS: { total: number; loaded: number; corrected: number; left_out: number };
+    };
+  };
+  rows: Array<{
+    sheet: string;
+    rowNumber: number;
+    status: string;
+    reason: string;
+    rawReference: string;
+  }>;
+}
+
+async function pollUntilTerminal(token: string, jobId: string): Promise<ReportPayload> {
+  for (let i = 0; i < 80; i++) {
+    const res = await fetch(`${baseUrl}/api/v1/imports/menu/${jobId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ReportPayload;
+    if (body.status === "DONE" || body.status === "FAILED") {
+      return body;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for job ${jobId}`);
+}
+
+async function snapshotCompanyDbCounts(targetCompanyId: string) {
+  return {
+    menuItems: await prisma.menuItem.count({ where: { companyId: targetCompanyId } }),
+    itemSizes: await prisma.itemSize.count({ where: { companyId: targetCompanyId } }),
+    outletItemPrices: await prisma.outletItemPrice.count({ where: { companyId: targetCompanyId } }),
+    modifierGroups: await prisma.modifierGroup.count({ where: { companyId: targetCompanyId } }),
+    modifierOptions: await prisma.modifierOption.count({ where: { companyId: targetCompanyId } }),
+    itemModifierGroups: await prisma.itemModifierGroup.count({ where: { companyId: targetCompanyId } }),
+    outletModifierAvailabilities: await prisma.outletModifierAvailability.count({
+      where: { companyId: targetCompanyId },
+    }),
+    timedPriceRules: await prisma.timedPriceRule.count({ where: { companyId: targetCompanyId } }),
+  };
 }
 
 beforeAll(async () => {
@@ -85,7 +187,7 @@ beforeAll(async () => {
     await prisma.outlet.create({ data: { companyId, code, name } });
   }
 
-  const admin = await prisma.user.create({
+  await prisma.user.create({
     data: {
       companyId,
       name: "Admin",
@@ -94,7 +196,6 @@ beforeAll(async () => {
       role: "ADMIN",
     },
   });
-  adminUserId = admin.id;
 
   await prisma.user.create({
     data: {
@@ -142,147 +243,143 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-describe("menu import integration (idempotency, BullMQ, RBAC, tenant isolation)", () => {
-  it("runs idempotently twice with zero duplicate records and identical row logs", async () => {
+describe("menu import BullMQ integration (async queue, full report, double-run idempotency)", () => {
+  it("enqueues asynchronously in BullMQ (202 QUEUED before execution) and exposes non-empty row-by-row reasons", async () => {
     const buffer = await buildSampleMenuBuffer();
 
-    const first = await runMenuImport({
-      companyId,
-      uploadedByUserId: adminUserId,
-      fileName: "KC_ITEMS_MODIFIERS_10DEC.xlsx",
-      buffer,
+    // Pause worker briefly to prove POST /api/v1/imports/menu returns 202 without running synchronously in HTTP
+    await worker.pause();
+    const enqueueRes = await uploadImportFile(adminToken, buffer);
+    expect(enqueueRes.status).toBe(202);
+    const enqueueBody = (await enqueueRes.json()) as { jobId: string; status: string };
+    expect(enqueueBody.jobId).toBeTruthy();
+    expect(enqueueBody.status).toBe("QUEUED");
+
+    const queuedBullJob = await getMenuImportQueue().getJob(enqueueBody.jobId);
+    expect(queuedBullJob).toBeTruthy();
+
+    const beforeFinish = await prisma.menuImportJob.findUniqueOrThrow({
+      where: { id: enqueueBody.jobId },
     });
+    expect(beforeFinish.status).toBe("QUEUED");
 
-    const firstCounts = {
-      items: await prisma.menuItem.count({ where: { companyId } }),
-      sizes: await prisma.itemSize.count({ where: { companyId } }),
-      prices: await prisma.outletItemPrice.count({ where: { companyId } }),
-      groups: await prisma.modifierGroup.count({ where: { companyId } }),
-      options: await prisma.modifierOption.count({ where: { companyId } }),
-      links: await prisma.itemModifierGroup.count({ where: { companyId } }),
-    };
+    worker.resume();
+    const report = await pollUntilTerminal(adminToken, enqueueBody.jobId);
+    expect(report.status).toBe("DONE");
+    expect(report.displayStatus).toBe("COMPLETED");
 
-    const second = await runMenuImport({
-      companyId,
-      uploadedByUserId: adminUserId,
-      fileName: "KC_ITEMS_MODIFIERS_10DEC.xlsx",
-      buffer,
-    });
-
-    const secondCounts = {
-      items: await prisma.menuItem.count({ where: { companyId } }),
-      sizes: await prisma.itemSize.count({ where: { companyId } }),
-      prices: await prisma.outletItemPrice.count({ where: { companyId } }),
-      groups: await prisma.modifierGroup.count({ where: { companyId } }),
-      options: await prisma.modifierOption.count({ where: { companyId } }),
-      links: await prisma.itemModifierGroup.count({ where: { companyId } }),
-    };
-
-    expect(secondCounts).toEqual(firstCounts);
-    expect(second.parsed.summary).toEqual(first.parsed.summary);
-
-    // Check shared ModifierGroup reuse (only 1 MILK group attached to multiple drinks)
-    const milkGroups = await prisma.modifierGroup.findMany({
-      where: { companyId, name: "MILK" },
-    });
-    expect(milkGroups.length).toBe(1);
-
-    const oatOption = await prisma.modifierOption.findFirst({
-      where: { companyId, canonicalKey: "oat-milk" },
-    });
-    expect(oatOption?.pricePaise).toBe(6000);
-    expect(oatOption?.removesAllergens).toEqual(["DAIRY"]);
-
-    // Verify 3 sample items (Caramel Latte, Mushroom Melt, Butter Croissant) match Excel rules
-    const caramel = await prisma.menuItem.findUniqueOrThrow({
-      where: { companyId_canonicalKey: { companyId, canonicalKey: "caramel-latte" } },
-      include: { sizes: { include: { prices: { include: { outlet: true } } } } },
-    });
-    expect(caramel.stationType).toBe("BAR");
-    expect(caramel.isHappyHour).toBe(true);
-    const caramelLargeKot = caramel.sizes
-      .find((s) => s.name === "LARGE")
-      ?.prices.find((p) => p.outlet.code === "KOT");
-    expect(caramelLargeKot?.pricePaise).toBe(30000); // 315 / 1.05 = 300
-
-    const mushroom = await prisma.menuItem.findUniqueOrThrow({
-      where: { companyId_canonicalKey: { companyId, canonicalKey: "mushroom-melt" } },
-      include: { sizes: { include: { prices: { include: { outlet: true } } } } },
-    });
-    expect(mushroom.stationType).toBe("KITCHEN");
-    expect(mushroom.sizes[0].prices.find((p) => p.outlet.code === "KOT")?.pricePaise).toBe(28000); // 294 / 1.05 = 280
-
-    const croissant = await prisma.menuItem.findUniqueOrThrow({
-      where: { companyId_canonicalKey: { companyId, canonicalKey: "butter-croissant" } },
-      include: {
-        sizes: { include: { prices: { include: { outlet: true } } } },
-        modifierGroups: { include: { modifierGroup: { include: { options: true } } } },
-      },
-    });
-    expect(croissant.stationType).toBe("BAKERY_DISPLAY");
-    expect(croissant.sizes[0].prices.find((p) => p.outlet.code === "KOT")?.pricePaise).toBe(16000); // 168 / 1.05 = 160
-    expect(
-      croissant.modifierGroups.some((mg) =>
-        mg.modifierGroup.options.some((o) => o.canonicalKey === "warm" && o.pricePaise === 0),
-      ),
-    ).toBe(true);
-  }, 30000);
-
-  it("rejects non-ADMIN uploads with 403 and processes ADMIN BullMQ job (202 Accepted) + enforces 404 across tenants", async () => {
-    const buffer = await buildSampleMenuBuffer();
-    const formCashier = new FormData();
-    formCashier.append(
-      "file",
-      new Blob([new Uint8Array(buffer)], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      }),
-      "KC_ITEMS_MODIFIERS_10DEC.xlsx",
-    );
-
-    const deniedRes = await fetch(`${baseUrl}/api/v1/imports/menu`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${cashierToken}` },
-      body: formCashier,
-    });
-    expect(deniedRes.status).toBe(403);
-
-    const formAdmin = new FormData();
-    formAdmin.append(
-      "file",
-      new Blob([new Uint8Array(buffer)], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      }),
-      "KC_ITEMS_MODIFIERS_10DEC.xlsx",
-    );
-
-    const acceptedRes = await fetch(`${baseUrl}/api/v1/imports/menu`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: formAdmin,
-    });
-    expect(acceptedRes.status).toBe(202);
-    const acceptedBody = await acceptedRes.json();
-    expect(acceptedBody.jobId).toBeTruthy();
-
-    // Poll until BullMQ worker completes the job
-    let report: { status: string; counts: { totalRows: number } } | null = null;
-    for (let i = 0; i < 40; i++) {
-      const pollRes = await fetch(`${baseUrl}/api/v1/imports/menu/${acceptedBody.jobId}`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      expect(pollRes.status).toBe(200);
-      report = await pollRes.json();
-      if (report?.status === "DONE" || report?.status === "FAILED") break;
-      await new Promise((r) => setTimeout(r, 150));
+    if (hasRealWorkbook) {
+      expect(report.counts.itemsTotal).toBe(83);
+      expect(report.counts.modifiersTotal).toBe(420);
+      expect(report.counts.totalRows).toBe(503);
     }
 
-    expect(report?.status).toBe("DONE");
-    expect(report?.counts.totalRows).toBeGreaterThan(0);
+    expect(report.rows.length).toBe(report.counts.totalRows);
+    expect(report.rows.every((r) => ["loaded", "corrected", "left_out"].includes(r.status))).toBe(true);
+    expect(report.rows.every((r) => r.reason.trim().length > 0)).toBe(true);
+    expect(report.rows.every((r) => r.rawReference.trim().length > 0)).toBe(true);
+  }, 30000);
 
-    // Cross-tenant job lookup must return 404
-    const crossTenantRes = await fetch(`${baseUrl}/api/v1/imports/menu/${acceptedBody.jobId}`, {
+  it("runs the exact same file twice via BullMQ (cold Run 1 -> warm Run 2) with strictly identical DB rows and report counts", async () => {
+    const hash = await bcrypt.hash(password, 12);
+    const idempCo = await prisma.company.create({
+      data: { name: "Double Run Co", slug: `${suffix}-double` },
+    });
+    for (const [code, name] of [
+      ["KP", "Koregaon Park"],
+      ["BAN", "Baner"],
+      ["KOT", "Kothrud"],
+      ["VMN", "Viman Nagar"],
+      ["AUN", "Aundh"],
+    ]) {
+      await prisma.outlet.create({ data: { companyId: idempCo.id, code, name } });
+    }
+    const idempEmail = `double-admin-${suffix}@test.local`;
+    await prisma.user.create({
+      data: {
+        companyId: idempCo.id,
+        name: "Double Admin",
+        email: idempEmail,
+        passwordHash: hash,
+        role: "ADMIN",
+      },
+    });
+    const loginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: idempEmail, password }),
+    });
+    const idempToken = ((await loginRes.json()) as { token: string }).token;
+
+    const buffer = await buildSampleMenuBuffer();
+
+    const firstRes = await uploadImportFile(idempToken, buffer);
+    expect(firstRes.status).toBe(202);
+    const firstAccepted = (await firstRes.json()) as { jobId: string };
+    const report1 = await pollUntilTerminal(idempToken, firstAccepted.jobId);
+    expect(report1.status).toBe("DONE");
+
+    const dbCountsAfterRun1 = await snapshotCompanyDbCounts(idempCo.id);
+
+    // Simulate a live staff sold-out toggle between runs and confirm Run 2 preserves it
+    const caramelRegularPrice = await prisma.outletItemPrice.findFirstOrThrow({
+      where: {
+        companyId: idempCo.id,
+        outlet: { code: "KP" },
+        size: { item: { canonicalKey: "caramel-latte" }, name: "REGULAR" },
+      },
+    });
+    await prisma.outletItemPrice.update({
+      where: { id: caramelRegularPrice.id },
+      data: { isSoldOut: true },
+    });
+
+    const secondRes = await uploadImportFile(idempToken, buffer);
+    expect(secondRes.status).toBe(202);
+    const secondAccepted = (await secondRes.json()) as { jobId: string };
+    const report2 = await pollUntilTerminal(idempToken, secondAccepted.jobId);
+    expect(report2.status).toBe("DONE");
+
+    const dbCountsAfterRun2 = await snapshotCompanyDbCounts(idempCo.id);
+    expect(dbCountsAfterRun2).toEqual(dbCountsAfterRun1);
+    expect(report2.counts).toEqual(report1.counts);
+    expect(report2.rows.map((r) => `${r.sheet}:${r.rowNumber}:${r.status}:${r.reason}`)).toEqual(
+      report1.rows.map((r) => `${r.sheet}:${r.rowNumber}:${r.status}:${r.reason}`),
+    );
+
+    const preservedSoldOut = await prisma.outletItemPrice.findUniqueOrThrow({
+      where: { id: caramelRegularPrice.id },
+    });
+    expect(preservedSoldOut.isSoldOut).toBe(true);
+
+    // Cross-tenant query must return 404
+    const crossTenantRes = await fetch(`${baseUrl}/api/v1/imports/menu/${secondAccepted.jobId}`, {
       headers: { Authorization: `Bearer ${otherAdminToken}` },
     });
     expect(crossTenantRes.status).toBe(404);
+  }, 45000);
+
+  it("rejects non-ADMIN uploads with 403 and marks corrupt workbooks FAILED without crashing worker", async () => {
+    const buffer = await buildSampleMenuBuffer();
+    const deniedRes = await uploadImportFile(cashierToken, buffer);
+    expect(deniedRes.status).toBe(403);
+
+    const corruptRes = await uploadImportFile(
+      adminToken,
+      Buffer.from("not-a-valid-xlsx-file"),
+      "corrupt.xlsx",
+    );
+    expect(corruptRes.status).toBe(202);
+    const corruptAccepted = (await corruptRes.json()) as { jobId: string };
+    const corruptReport = await pollUntilTerminal(adminToken, corruptAccepted.jobId);
+    expect(corruptReport.status).toBe("FAILED");
+    expect(corruptReport.errorMessage).toBeTruthy();
+
+    // Worker stays healthy for subsequent valid jobs
+    const validRes = await uploadImportFile(adminToken, buffer);
+    expect(validRes.status).toBe(202);
+    const validAccepted = (await validRes.json()) as { jobId: string };
+    const validReport = await pollUntilTerminal(adminToken, validAccepted.jobId);
+    expect(validReport.status).toBe("DONE");
   }, 30000);
 });

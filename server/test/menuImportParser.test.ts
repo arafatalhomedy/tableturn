@@ -199,9 +199,14 @@ describe("menuImport.parser (client-approved ETL rules)", () => {
     const parsed = await parseMenuWorkbookBuffer(fs.readFileSync(candidate));
     expect(parsed.summary.totalItemRows).toBe(83);
     expect(parsed.summary.totalModifierRows).toBe(420);
+    expect(parsed.summary.totalRows).toBe(503);
+    expect(parsed.summary.bySheet.ITEMS.total).toBe(83);
+    expect(parsed.summary.bySheet.MODIFIERS.total).toBe(420);
     expect(parsed.summary.uniqueBaseItems).toBe(62);
     expect(parsed.summary.leftOutCount).toBe(0);
     expect(parsed.rowLogs.length).toBe(503);
+    expect(parsed.rowLogs.every((r) => r.reason.trim().length > 0)).toBe(true);
+    expect(parsed.rowLogs.every((r) => r.rawReference.trim().length > 0)).toBe(true);
     expect(parsed.modifierGroups.length).toBe(6);
     expect(parsed.modifierOptions.length).toBe(21); // 20 Excel options + Warm
 

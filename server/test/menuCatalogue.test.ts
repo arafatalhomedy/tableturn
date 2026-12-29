@@ -126,12 +126,23 @@ beforeAll(async () => {
     where: { companyId, canonicalKey: { in: ["oat-milk", "almond-milk"] } },
   });
   for (const opt of oatAndAlmond) {
-    await prisma.outletModifierAvailability.create({
-      data: {
+    await prisma.outletModifierAvailability.upsert({
+      where: {
+        outletId_modifierOptionId: {
+          outletId: aun.id,
+          modifierOptionId: opt.id,
+        },
+      },
+      create: {
         companyId,
         outletId: aun.id,
         modifierOptionId: opt.id,
         unavailableDaysOfWeek: [1],
+      },
+      update: {
+        unavailableDaysOfWeek: [1],
+        isActive: true,
+        deactivatedAt: null,
       },
     });
   }
