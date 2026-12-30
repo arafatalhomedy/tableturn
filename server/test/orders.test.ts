@@ -625,6 +625,20 @@ describe("Live sold-out message (Section 8, D55)", () => {
     expect(otherCafe).toEqual([]);
   });
 
+  it("keeps showing sold out when the limit is reached and a manager switches it on", async () => {
+    await setLimit(1);
+    await paidOrderId();
+    const till = await openScreen({ token: tokens.CASHIER, outletId: baner });
+    const on = { menuItemId: latteId, isSoldOut: false };
+    await setSoldOut(on);
+    await expect
+      .poll(() => till, { timeout: 2000 })
+      .toEqual([on, { itemSizeId: largeLatte, isSoldOut: true }]);
+    expect((await post(staffOrder("COUNTER"), tokens.CASHIER)).status).toBe(
+      409,
+    );
+  });
+
   it("tells the screens when the last one is sold, and when it is back", async () => {
     const till = await openScreen({ token: tokens.CASHIER, outletId: baner });
     await setLimit(2);

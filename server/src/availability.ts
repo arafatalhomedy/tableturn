@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import type { AuthClaims } from "./auth.js";
 import { prisma } from "./db.js";
+import { istDate } from "./istDate.js";
 import { canUseOutlet } from "./rbac.js";
 import { sendToOutlet } from "./socketServer.js";
 
@@ -76,5 +77,24 @@ export async function setAvailability(req: Request, res: Response) {
   }
 
   sendAvailability(companyId, outlet.id, body);
+
+  // D56: a size that reached its daily limit has nothing left, so it stays sold out
+  if ("menuItemId" in body && !body.isSoldOut) {
+    const nothingLeft = await prisma.outletItemPrice.findMany({
+      where: {
+        outletId: outlet.id,
+        isActive: true,
+        size: { itemId: body.menuItemId },
+        soldDateIst: istDate(new Date()),
+        soldToday: { gte: prisma.outletItemPrice.fields.stockLimit },
+      },
+    });
+    for (const { sizeId } of nothingLeft) {
+      sendAvailability(companyId, outlet.id, {
+        itemSizeId: sizeId,
+        isSoldOut: true,
+      });
+    }
+  }
   return res.json({ outletId: outlet.id, ...body });
 }

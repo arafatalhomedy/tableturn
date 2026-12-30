@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireAuth, type AuthClaims } from "./auth.js";
 import { sendAvailability } from "./availability.js";
 import { prisma } from "./db.js";
+import { istDate, startOfIstDay } from "./istDate.js";
 import { can, canUseOutlet, requirePermission } from "./rbac.js";
 import { priceOrder, type HappyHourRule } from "./pricing.js";
 
@@ -48,18 +49,6 @@ export function orderAccess(req: Request, res: Response, next: NextFunction) {
   return requireAuth(req, res, () =>
     requirePermission("order:create")(req, res, next),
   );
-}
-
-const IST_OFFSET_MS = 330 * 60_000;
-
-function startOfIstDay(now: Date): Date {
-  const ist = new Date(now.getTime() + IST_OFFSET_MS);
-  ist.setUTCHours(0, 0, 0, 0);
-  return new Date(ist.getTime() - IST_OFFSET_MS);
-}
-
-function istDate(now: Date): string {
-  return new Date(now.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 // D53: one update checks and counts together, so two orders at the same moment cannot
