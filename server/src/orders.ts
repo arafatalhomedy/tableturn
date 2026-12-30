@@ -2,7 +2,9 @@ import type { NextFunction, Request, Response } from "express";
 import type { OrderStatus, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireAuth, type AuthClaims } from "./auth.js";
+import { sendAvailability } from "./availability.js";
 import { prisma } from "./db.js";
+import { istDate, startOfIstDay } from "./istDate.js";
 import { can, canUseOutlet, requirePermission } from "./rbac.js";
 import { priceOrder, type HappyHourRule } from "./pricing.js";
 
@@ -49,13 +51,63 @@ export function orderAccess(req: Request, res: Response, next: NextFunction) {
   );
 }
 
-const IST_OFFSET_MS = 330 * 60_000;
-
-function startOfIstDay(now: Date): Date {
-  const ist = new Date(now.getTime() + IST_OFFSET_MS);
-  ist.setUTCHours(0, 0, 0, 0);
-  return new Date(ist.getTime() - IST_OFFSET_MS);
+// D53: one update checks and counts together, so two orders at the same moment cannot
+// both take the last one. The second waits for the first, then changes no row (null).
+async function takeStock(
+  tx: Prisma.TransactionClient,
+  priceId: string,
+  quantity: number,
+  today: string,
+): Promise<{ itemSizeId: string; isLastOne: boolean } | null> {
+  const [row] = await tx.$queryRaw<
+    { itemSizeId: string; isLastOne: boolean }[]
+  >`
+    UPDATE "OutletItemPrice"
+    SET "soldToday" = CASE WHEN "soldDateIst" = ${today} THEN "soldToday" ELSE 0 END + ${quantity},
+        "soldDateIst" = ${today}
+    WHERE "id" = ${priceId}
+      AND NOT "isSoldOut"
+      AND ("stockLimit" IS NULL
+        OR CASE WHEN "soldDateIst" = ${today} THEN "soldToday" ELSE 0 END + ${quantity} <= "stockLimit")
+    RETURNING "sizeId" AS "itemSizeId",
+      COALESCE("soldToday" >= "stockLimit", false) AS "isLastOne"`;
+  return row ?? null;
 }
+
+// D53: an order cancelled before the bar starts gives its stock back. Only the count of
+// the day it was ordered changes. Returns the sizes that can be sold again.
+async function returnStock(
+  tx: Prisma.TransactionClient,
+  order: {
+    outletId: string;
+    createdAt: Date;
+    items: { itemSizeId: string; quantity: number }[];
+  },
+): Promise<string[]> {
+  const backOnSale: string[] = [];
+  const prices = await tx.outletItemPrice.findMany({
+    where: {
+      outletId: order.outletId,
+      sizeId: { in: order.items.map((i) => i.itemSizeId) },
+    },
+    orderBy: { id: "asc" }, // same order as takeStock, so they never block each other
+  });
+  for (const price of prices) {
+    const quantity = order.items
+      .filter((i) => i.itemSizeId === price.sizeId)
+      .reduce((sum, i) => sum + i.quantity, 0);
+    const [row] = await tx.$queryRaw<{ isBackOnSale: boolean }[]>`
+      UPDATE "OutletItemPrice"
+      SET "soldToday" = "soldToday" - ${quantity}
+      WHERE "id" = ${price.id} AND "soldDateIst" = ${istDate(order.createdAt)}
+      RETURNING COALESCE("soldToday" < "stockLimit"
+        AND "soldToday" + ${quantity} >= "stockLimit", false)
+        AND NOT "isSoldOut" AS "isBackOnSale"`;
+    if (row?.isBackOnSale) backOnSale.push(price.sizeId);
+  }
+  return backOnSale;
+}
+
 async function loadHappyHour(
   tx: Prisma.TransactionClient,
   companyId: string,
@@ -83,6 +135,7 @@ export async function createOrder(req: Request, res: Response) {
   }
   const body = parsed.data;
 
+  const nowSoldOut: string[] = [];
   try {
     const order = await prisma.$transaction(async (tx) => {
       // 1. Work out company, cafe and table for this channel
@@ -147,12 +200,20 @@ export async function createOrder(req: Request, res: Response) {
         },
       });
 
+      // Lock the chosen choices at this cafe, so one cannot be marked sold out halfway (Section 8)
+      const choiceStock = await tx.$queryRaw<
+        { modifierOptionId: string; isSoldOut: boolean }[]
+      >`SELECT "modifierOptionId", "isSoldOut" FROM "OutletModifierAvailability"
+        WHERE "outletId" = ${outletId} AND "modifierOptionId" = ANY(${optionIds})
+        ORDER BY "modifierOptionId" FOR UPDATE`;
+
       const lines = body.items.map((input) => {
         const size = sizes.find((s) => s.id === input.itemSizeId);
         const price = size?.prices[0];
         if (!size || !size.item.isActive || !price) {
           throw new HttpError(400, "Item not sold at this cafe");
         }
+
         const chosen = input.modifierOptionIds.map((id) => {
           const option = options.find((o) => o.id === id);
           const attached = links.some(
@@ -162,6 +223,8 @@ export async function createOrder(req: Request, res: Response) {
           );
           if (!option || !attached)
             throw new HttpError(400, "Choice not allowed for this item");
+          if (choiceStock.some((c) => c.modifierOptionId === id && c.isSoldOut))
+            throw new HttpError(409, `${option.name} is sold out`);
           return option;
         });
         return { input, size, price, chosen };
@@ -181,7 +244,25 @@ export async function createOrder(req: Request, res: Response) {
         now,
       );
 
-      // 4. Daily token number per cafe, one order at a time per cafe
+      // 4. Take the stock. Lines for the same size are added up; always in the same
+      // order, so two orders can never block each other (deadlock).
+      const wanted = new Map<string, { name: string; quantity: number }>();
+      for (const l of lines) {
+        const before = wanted.get(l.price.id)?.quantity ?? 0;
+        wanted.set(l.price.id, {
+          name: l.size.item.name,
+          quantity: before + l.input.quantity,
+        });
+      }
+      for (const [priceId, { name, quantity }] of [...wanted].sort(
+        ([a], [b]) => (a < b ? -1 : 1),
+      )) {
+        const taken = await takeStock(tx, priceId, quantity, istDate(now));
+        if (!taken) throw new HttpError(409, `Not enough ${name} left today`);
+        if (taken.isLastOne) nowSoldOut.push(taken.itemSizeId);
+      }
+
+      // 5. Daily token number per cafe, one order at a time per cafe
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${outletId}))`;
       const todayCount = await tx.order.count({
         where: { outletId, createdAt: { gte: startOfIstDay(now) } },
@@ -229,6 +310,13 @@ export async function createOrder(req: Request, res: Response) {
       });
     });
 
+    // Only after the order is saved, so screens never show a change that was undone
+    for (const itemSizeId of nowSoldOut) {
+      sendAvailability(order.companyId, order.outletId, {
+        itemSizeId,
+        isSoldOut: true,
+      });
+    }
     return res.status(201).json(order);
   } catch (err) {
     if (err instanceof HttpError) {
@@ -272,6 +360,7 @@ export async function updateOrderStatus(req: Request, res: Response) {
   const body = parsed.data;
   const auth = res.locals.auth as AuthClaims;
 
+  let backOnSale: string[] = [];
   try {
     const updated = await prisma.$transaction(async (tx) => {
       const order = await tx.order.findFirst({
@@ -360,9 +449,17 @@ export async function updateOrderStatus(req: Request, res: Response) {
       });
       if (result.count === 0)
         throw new HttpError(409, "Order changed, try again");
+      if (to === "CANCELLED" && !STARTED.includes(order.status))
+        backOnSale = await returnStock(tx, order);
       return tx.order.findUniqueOrThrow({ where: { id: order.id } });
     });
 
+    for (const itemSizeId of backOnSale) {
+      sendAvailability(updated.companyId, updated.outletId, {
+        itemSizeId,
+        isSoldOut: false,
+      });
+    }
     return res.json(updated);
   } catch (err) {
     if (err instanceof HttpError) {

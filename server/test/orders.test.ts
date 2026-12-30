@@ -3,8 +3,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import bcrypt from "bcrypt";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
+import { io, type Socket } from "socket.io-client";
 import { app } from "../src/app.js";
 import { prisma } from "../src/db.js";
+import { startSocketServer } from "../src/socketServer.js";
 
 const suffix = `ord-${Date.now()}`;
 const password = "test-password-123";
@@ -14,6 +16,7 @@ let baner: string;
 let koregaonPark: string;
 let tableId: string;
 let qrToken: string;
+let latteId: string;
 let largeLatte: string;
 let oatMilk: string;
 let extraShot: string;
@@ -36,6 +39,29 @@ function post(body: unknown, token?: string) {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
+  });
+}
+
+function setSoldOut(
+  body: unknown,
+  token = tokens.CAFE_MANAGER,
+  outletId = baner,
+) {
+  return fetch(`${baseUrl}/api/v1/outlets/${outletId}/availability`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+// Sets the limit and forgets earlier sales, so every test starts the same way
+function setLimit(stockLimit: number | null) {
+  return prisma.outletItemPrice.updateMany({
+    where: { outletId: baner, sizeId: largeLatte },
+    data: { stockLimit, soldToday: 0, soldDateIst: null },
   });
 }
 
@@ -76,6 +102,7 @@ beforeAll(async () => {
       isHappyHour: true,
     },
   });
+  latteId = latte.id;
   largeLatte = (
     await prisma.itemSize.create({
       data: { companyId: company.id, itemId: latte.id, name: "LARGE" },
@@ -158,6 +185,7 @@ beforeAll(async () => {
   }
 
   server = app.listen(0);
+  startSocketServer(server);
   baseUrl = `http://localhost:${(server.address() as AddressInfo).port}`;
   tokens.CASHIER = await login(`cashier-${suffix}@test.local`);
   tokens.VIEWER = await login(`viewer-${suffix}@test.local`);
@@ -418,5 +446,250 @@ describe("POST /api/v1/orders/:id/status (design Section 6.2)", () => {
   it("gives 404 for an order that does not exist", async () => {
     const res = await setStatus("no-such-order", { status: "IN_PROGRESS" });
     expect(res.status).toBe(404);
+  });
+});
+
+describe("PATCH /api/v1/outlets/:id/availability (sold out, D53)", () => {
+  const qrOrder = () => ({
+    channel: "TABLE_QR",
+    qrToken,
+    guestFirstName: "Asha",
+    items: [latteLine()],
+  });
+
+  it("refuses a sold-out item from the counter and the table QR, then sells it again", async () => {
+    const off = await setSoldOut({ menuItemId: latteId, isSoldOut: true });
+    expect(off.status).toBe(200);
+    expect((await post(staffOrder("COUNTER"), tokens.CASHIER)).status).toBe(
+      409,
+    );
+    expect((await post(qrOrder())).status).toBe(409);
+
+    await setSoldOut({ menuItemId: latteId, isSoldOut: false });
+    expect((await post(staffOrder("COUNTER"), tokens.CASHIER)).status).toBe(
+      201,
+    );
+  });
+
+  it("refuses only orders with the sold-out choice", async () => {
+    await setSoldOut({ modifierOptionId: oatMilk, isSoldOut: true });
+    const withOat = await post(staffOrder("COUNTER"), tokens.CASHIER);
+    expect(withOat.status).toBe(409);
+    expect((await withOat.json()).error).toBe("Oat milk is sold out");
+
+    const withoutOat = await post(
+      staffOrder("COUNTER", {
+        items: [{ ...latteLine(), modifierOptionIds: [extraShot] }],
+      }),
+      tokens.CASHIER,
+    );
+    expect(withoutOat.status).toBe(201);
+
+    await setSoldOut({ modifierOptionId: oatMilk, isSoldOut: false });
+    expect((await post(staffOrder("COUNTER"), tokens.CASHIER)).status).toBe(
+      201,
+    );
+  });
+
+  it("refuses a cashier (403)", async () => {
+    const res = await setSoldOut(
+      { menuItemId: latteId, isSoldOut: true },
+      tokens.CASHIER,
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("gives a Baner manager 404 for Koregaon Park", async () => {
+    const res = await setSoldOut(
+      { menuItemId: latteId, isSoldOut: true },
+      tokens.CAFE_MANAGER,
+      koregaonPark,
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("gives 404 for an unknown item or choice", async () => {
+    const item = await setSoldOut({ menuItemId: "nope", isSoldOut: true });
+    const choice = await setSoldOut({
+      modifierOptionId: "nope",
+      isSoldOut: true,
+    });
+    expect([item.status, choice.status]).toEqual([404, 404]);
+  });
+
+  it("refuses a request with both an item and a choice (400)", async () => {
+    const res = await setSoldOut({
+      menuItemId: latteId,
+      modifierOptionId: oatMilk,
+      isSoldOut: true,
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("Daily limit (D53)", () => {
+  // No choices: a locked choice makes the orders wait in line, which would hide the race
+  const plainLatte = (quantity = 1) => ({ itemSizeId: largeLatte, quantity });
+  const counterOrder = (quantity = 1) =>
+    post(
+      staffOrder("COUNTER", { items: [plainLatte(quantity)] }),
+      tokens.CASHIER,
+    );
+  const qrOrder = () =>
+    post({
+      channel: "TABLE_QR",
+      qrToken,
+      guestFirstName: "Asha",
+      items: [plainLatte()],
+    });
+
+  afterAll(() => setLimit(null));
+
+  it("accepts only one of two orders sent at the same moment for the last item", async () => {
+    // Repeated, because a race can pass once by luck
+    for (let round = 0; round < 20; round++) {
+      await setLimit(1);
+      const [counter, qr] = await Promise.all([counterOrder(), qrOrder()]);
+      expect([counter.status, qr.status].sort()).toEqual([201, 409]);
+    }
+  });
+
+  it("refuses more than what is left and does not count the refused order", async () => {
+    await setLimit(3);
+    expect((await counterOrder(2)).status).toBe(201);
+    expect((await counterOrder(2)).status).toBe(409);
+    expect((await counterOrder(1)).status).toBe(201);
+  });
+
+  it("adds up two lines for the same item", async () => {
+    await setLimit(1);
+    const res = await post(
+      staffOrder("COUNTER", { items: [plainLatte(), plainLatte()] }),
+      tokens.CASHIER,
+    );
+    expect(res.status).toBe(409);
+  });
+
+  it("starts again from zero on a new day", async () => {
+    await prisma.outletItemPrice.updateMany({
+      where: { outletId: baner, sizeId: largeLatte },
+      data: { stockLimit: 1, soldToday: 1, soldDateIst: "2026-01-01" },
+    });
+    expect((await counterOrder()).status).toBe(201);
+    expect((await counterOrder()).status).toBe(409);
+  });
+});
+
+describe("Live sold-out message (Section 8, D55)", () => {
+  const screens: Socket[] = [];
+
+  // Opens a screen and collects every sold-out message it gets
+  async function openScreen(auth: Record<string, unknown>) {
+    const socket = io(baseUrl, { auth, forceNew: true, reconnection: false });
+    screens.push(socket);
+    const messages: unknown[] = [];
+    socket.on("menu:availability_updated", (m) => messages.push(m));
+    await new Promise<void>((resolve, reject) => {
+      socket.on("connect", resolve);
+      socket.on("connect_error", reject);
+    });
+    return messages;
+  }
+
+  afterAll(async () => {
+    for (const s of screens) s.disconnect();
+    await setLimit(null);
+  });
+
+  it("reaches every screen of the cafe, and no other cafe", async () => {
+    const till = await openScreen({ token: tokens.CASHIER, outletId: baner });
+    const kitchen = await openScreen({
+      token: tokens.CAFE_MANAGER,
+      outletId: baner,
+    });
+    const guest = await openScreen({ qrToken });
+    // A Viewer may open any cafe (Section 2.2), so this screen is at Koregaon Park
+    const otherCafe = await openScreen({
+      token: tokens.VIEWER,
+      outletId: koregaonPark,
+    });
+
+    const off = { menuItemId: latteId, isSoldOut: true };
+    const on = { menuItemId: latteId, isSoldOut: false };
+    await setSoldOut(off);
+    await setSoldOut(on);
+
+    for (const messages of [till, kitchen, guest]) {
+      await expect.poll(() => messages, { timeout: 2000 }).toEqual([off, on]);
+    }
+    expect(otherCafe).toEqual([]);
+  });
+
+  it("keeps showing sold out when the limit is reached and a manager switches it on", async () => {
+    await setLimit(1);
+    await paidOrderId();
+    const till = await openScreen({ token: tokens.CASHIER, outletId: baner });
+    const on = { menuItemId: latteId, isSoldOut: false };
+    await setSoldOut(on);
+    await expect
+      .poll(() => till, { timeout: 2000 })
+      .toEqual([on, { itemSizeId: largeLatte, isSoldOut: true }]);
+    expect((await post(staffOrder("COUNTER"), tokens.CASHIER)).status).toBe(
+      409,
+    );
+  });
+
+  it("tells the screens when the last one is sold, and when it is back", async () => {
+    const till = await openScreen({ token: tokens.CASHIER, outletId: baner });
+    await setLimit(2);
+    await paidOrderId();
+    const id = await paidOrderId();
+    await setStatus(id, { status: "CANCELLED", reason: "WRONG_ENTRY" });
+    await expect
+      .poll(() => till, { timeout: 2000 })
+      .toEqual([
+        { itemSizeId: largeLatte, isSoldOut: true },
+        { itemSizeId: largeLatte, isSoldOut: false },
+      ]);
+  });
+});
+
+describe("Cancelled orders and stock (D53)", () => {
+  // A manager, because only a manager may cancel after the bar has started (Section 6.2)
+  const cancel = (id: string) =>
+    setStatus(
+      id,
+      { status: "CANCELLED", reason: "GUEST_CHANGED_MIND" },
+      tokens.CAFE_MANAGER,
+    );
+  const orderStatus = async () =>
+    (await post(staffOrder("COUNTER"), tokens.CASHIER)).status;
+
+  afterAll(() => setLimit(null));
+
+  it("gives the stock back when the bar has not started", async () => {
+    await setLimit(1);
+    const id = await paidOrderId();
+    expect(await orderStatus()).toBe(409);
+    expect((await cancel(id)).status).toBe(200);
+    expect(await orderStatus()).toBe(201);
+  });
+
+  it("keeps the stock counted when the bar has started", async () => {
+    await setLimit(1);
+    const id = await paidOrderId();
+    await setStatus(id, { status: "IN_PROGRESS" });
+    expect((await cancel(id)).status).toBe(200);
+    expect(await orderStatus()).toBe(409);
+  });
+
+  it("gives the stock back only once when cancelled twice at the same moment", async () => {
+    await setLimit(2);
+    const id = await paidOrderId();
+    await paidOrderId();
+    const results = await Promise.all([cancel(id), cancel(id)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await orderStatus()).toBe(201);
+    expect(await orderStatus()).toBe(409);
   });
 });

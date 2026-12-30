@@ -43,6 +43,8 @@ describe("OutletItemPrice (decision D27)", () => {
     expect(price.isAvailable).toBe(true);
     expect(price.isSoldOut).toBe(false);
     expect(price.stockLimit).toBeNull();
+    expect(price.soldToday).toBe(0);
+    expect(price.soldDateIst).toBeNull();
     expect(price.isActive).toBe(true);
   });
 

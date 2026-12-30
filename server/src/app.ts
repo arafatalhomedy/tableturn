@@ -2,6 +2,7 @@ import express from "express";
 import { login, requireAuth, type AuthClaims } from "./auth.js";
 import { prisma } from "./db.js";
 import { canUseOutlet, requirePermission } from "./rbac.js";
+import { setAvailability } from "./availability.js";
 import { createOrder, orderAccess, updateOrderStatus } from "./orders.js";
 
 export const app = express();
@@ -41,6 +42,12 @@ app.get(
     // Menu items are added in a later step
     return res.json({ outletId: outlet.id, items: [] });
   },
+);
+app.patch(
+  "/api/v1/outlets/:id/availability",
+  requireAuth,
+  requirePermission("soldout:set"),
+  setAvailability,
 );
 app.post("/api/v1/orders", orderAccess, createOrder);
 app.post(
