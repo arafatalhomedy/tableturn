@@ -625,14 +625,57 @@ describe("Live sold-out message (Section 8, D55)", () => {
     expect(otherCafe).toEqual([]);
   });
 
-  it("tells the screens when the last one is sold", async () => {
+  it("tells the screens when the last one is sold, and when it is back", async () => {
     const till = await openScreen({ token: tokens.CASHIER, outletId: baner });
     await setLimit(2);
-    const order = () => post(staffOrder("COUNTER"), tokens.CASHIER);
-    expect((await order()).status).toBe(201);
-    expect((await order()).status).toBe(201);
+    await paidOrderId();
+    const id = await paidOrderId();
+    await setStatus(id, { status: "CANCELLED", reason: "WRONG_ENTRY" });
     await expect
       .poll(() => till, { timeout: 2000 })
-      .toEqual([{ itemSizeId: largeLatte, isSoldOut: true }]);
+      .toEqual([
+        { itemSizeId: largeLatte, isSoldOut: true },
+        { itemSizeId: largeLatte, isSoldOut: false },
+      ]);
+  });
+});
+
+describe("Cancelled orders and stock (D53)", () => {
+  // A manager, because only a manager may cancel after the bar has started (Section 6.2)
+  const cancel = (id: string) =>
+    setStatus(
+      id,
+      { status: "CANCELLED", reason: "GUEST_CHANGED_MIND" },
+      tokens.CAFE_MANAGER,
+    );
+  const orderStatus = async () =>
+    (await post(staffOrder("COUNTER"), tokens.CASHIER)).status;
+
+  afterAll(() => setLimit(null));
+
+  it("gives the stock back when the bar has not started", async () => {
+    await setLimit(1);
+    const id = await paidOrderId();
+    expect(await orderStatus()).toBe(409);
+    expect((await cancel(id)).status).toBe(200);
+    expect(await orderStatus()).toBe(201);
+  });
+
+  it("keeps the stock counted when the bar has started", async () => {
+    await setLimit(1);
+    const id = await paidOrderId();
+    await setStatus(id, { status: "IN_PROGRESS" });
+    expect((await cancel(id)).status).toBe(200);
+    expect(await orderStatus()).toBe(409);
+  });
+
+  it("gives the stock back only once when cancelled twice at the same moment", async () => {
+    await setLimit(2);
+    const id = await paidOrderId();
+    await paidOrderId();
+    const results = await Promise.all([cancel(id), cancel(id)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await orderStatus()).toBe(201);
+    expect(await orderStatus()).toBe(409);
   });
 });

@@ -85,6 +85,40 @@ async function takeStock(
   return row ?? null;
 }
 
+// D53: an order cancelled before the bar starts gives its stock back. Only the count of
+// the day it was ordered changes. Returns the sizes that can be sold again.
+async function returnStock(
+  tx: Prisma.TransactionClient,
+  order: {
+    outletId: string;
+    createdAt: Date;
+    items: { itemSizeId: string; quantity: number }[];
+  },
+): Promise<string[]> {
+  const backOnSale: string[] = [];
+  const prices = await tx.outletItemPrice.findMany({
+    where: {
+      outletId: order.outletId,
+      sizeId: { in: order.items.map((i) => i.itemSizeId) },
+    },
+    orderBy: { id: "asc" }, // same order as takeStock, so they never block each other
+  });
+  for (const price of prices) {
+    const quantity = order.items
+      .filter((i) => i.itemSizeId === price.sizeId)
+      .reduce((sum, i) => sum + i.quantity, 0);
+    const [row] = await tx.$queryRaw<{ isBackOnSale: boolean }[]>`
+      UPDATE "OutletItemPrice"
+      SET "soldToday" = "soldToday" - ${quantity}
+      WHERE "id" = ${price.id} AND "soldDateIst" = ${istDate(order.createdAt)}
+      RETURNING COALESCE("soldToday" < "stockLimit"
+        AND "soldToday" + ${quantity} >= "stockLimit", false)
+        AND NOT "isSoldOut" AS "isBackOnSale"`;
+    if (row?.isBackOnSale) backOnSale.push(price.sizeId);
+  }
+  return backOnSale;
+}
+
 async function loadHappyHour(
   tx: Prisma.TransactionClient,
   companyId: string,
@@ -337,6 +371,7 @@ export async function updateOrderStatus(req: Request, res: Response) {
   const body = parsed.data;
   const auth = res.locals.auth as AuthClaims;
 
+  let backOnSale: string[] = [];
   try {
     const updated = await prisma.$transaction(async (tx) => {
       const order = await tx.order.findFirst({
@@ -425,9 +460,17 @@ export async function updateOrderStatus(req: Request, res: Response) {
       });
       if (result.count === 0)
         throw new HttpError(409, "Order changed, try again");
+      if (to === "CANCELLED" && !STARTED.includes(order.status))
+        backOnSale = await returnStock(tx, order);
       return tx.order.findUniqueOrThrow({ where: { id: order.id } });
     });
 
+    for (const itemSizeId of backOnSale) {
+      sendAvailability(updated.companyId, updated.outletId, {
+        itemSizeId,
+        isSoldOut: false,
+      });
+    }
     return res.json(updated);
   } catch (err) {
     if (err instanceof HttpError) {
